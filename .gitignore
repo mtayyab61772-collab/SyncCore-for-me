@@ -1,0 +1,67 @@
+[Reading 65 lines from start (total: 65 lines, 0 remaining)]
+
+﻿# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Local data
+*.db
+*.sqlite3
+data/
+logs/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Backups and temporary artifacts
+*.bak
+*.bak-*
+*.backup
+*.tmp
+*.temp
+*.old
+*.orig
+*.log
+*.pid
+*.seed
+*.dump
+*.sql.gz
+.env.local
+.env.production
+
+# Python tooling
+*.egg-info/
+.tox/
+.nox/
+
+# Local runtime artifacts
+.cache/
+
+
+
+# TypeScript build metadata
+*.tsbuildinfo
+

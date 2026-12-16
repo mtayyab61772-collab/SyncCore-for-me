@@ -1,0 +1,42 @@
+[Reading 40 lines from start (total: 40 lines, 0 remaining)]
+
+from alembic import command
+from alembic.config import Config
+from pathlib import Path
+from sqlalchemy import create_engine, inspect, text
+
+from app.models import IntegrationAccount
+
+
+def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_tables(tmp_path):
+    database_file = tmp_path / "synccore_migration_test.db"
+    sync_url = f"sqlite:///{database_file.as_posix()}"
+    async_url = f"sqlite+aiosqlite:///{database_file.as_posix()}"
+
+    # Simulate an existing installation with legacy records already present.
+    engine = create_engine(sync_url)
+    IntegrationAccount.__table__.create(engine)
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO integration_accounts "
+            "(id, provider, external_account_id, status, metadata, created_at, updated_at) "
+            "VALUES ('00000000-0000-0000-0000-000000000001', 'shopify', 'legacy-store', 'connected', '{}', '2026-12-16 00:00:00', '2026-12-16 00:00:00')"
+        ))
+    engine.dispose()
+
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", async_url)
+    command.upgrade(config, "head")
+
+    verify_engine = create_engine(sync_url)
+    tables = set(inspect(verify_engine).get_table_names())
+    assert {"integration_accounts", "workspaces", "workspace_members", "integration_connections"}.issubset(tables)
+    with verify_engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT external_account_id, status FROM integration_accounts "
+            "WHERE id = '00000000-0000-0000-0000-000000000001'"
+        )).one()
+        assert row == ("legacy-store", "connected")
+        version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert version == "20261216_0001"
+    verify_engine.dispose()

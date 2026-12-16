@@ -1,0 +1,81 @@
+[Reading 79 lines from start (total: 79 lines, 0 remaining)]
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file:
+      - "${USERPROFILE}/.nexafab-synccore/.env"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-synccore}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local environment file}@postgres:5432/synccore
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-synccore}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the local environment file}@rabbitmq:5672/
+      AUTO_CREATE_DB_TABLES: "true"
+    ports:
+      - "8001:8000"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "app.event_worker"]
+    env_file:
+      - "${USERPROFILE}/.nexafab-synccore/.env"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-synccore}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local environment file}@postgres:5432/synccore
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-synccore}:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the local environment file}@rabbitmq:5672/
+      AUTO_CREATE_DB_TABLES: "true"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: synccore
+      POSTGRES_USER: ${POSTGRES_USER:-synccore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local environment file}
+    volumes:
+      - synccore_postgres:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-synccore}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in the local environment file}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - synccore_rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - synccore_redis:/data
+    restart: unless-stopped
+
+volumes:
+  synccore_postgres:
+  synccore_redis:
+  synccore_rabbitmq:
