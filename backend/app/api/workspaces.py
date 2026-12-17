@@ -3,10 +3,10 @@
 """Authenticated workspace and integration-connection management APIs."""
 import re
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.core.connector_registry import get_connector_registry
 from app.database import get_db_session
-from app.models import IntegrationConnection, Workspace, WorkspaceMember
+from app.models import IntegrationConnection, IntegrationCredentialAudit, Workspace, WorkspaceMember
+from app.services.secret_store import SecretStore, SecretStoreError, get_secret_store
 
 router = APIRouter(prefix="/api/v1", tags=["workspaces"])
 
@@ -188,3 +189,173 @@ async def list_connections(workspace_id: UUID,
         "status": row.status, "sync_enabled": row.sync_enabled,
         "credential_configured": bool(row.credential_ref),
         "capabilities": row.capabilities_json, "created_at": row.created_at} for row in rows]}
+
+
+class ConnectionCredentialsWrite(BaseModel):
+    """Secret payload accepted only by the dedicated encrypted credential endpoint."""
+
+    credentials: dict[str, SecretStr] = Field(min_length=1, max_length=20)
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("credentials")
+    @classmethod
+    def validate_credentials(cls, value: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        total_bytes = 0
+        for key, secret in value.items():
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", key):
+                raise ValueError("Credential keys must be simple field names.")
+            raw = secret.get_secret_value()
+            if not raw.strip():
+                raise ValueError("Credential values cannot be blank.")
+            total_bytes += len(key.encode("utf-8")) + len(raw.encode("utf-8"))
+        if total_bytes > 65536:
+            raise ValueError("Credential payload cannot exceed 64 KiB.")
+        return value
+
+
+def _require_connection_admin(member: WorkspaceMember) -> None:
+    if member.role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="Workspace owner or admin role is required.")
+
+
+def _configured_secret_store() -> SecretStore:
+    try:
+        return get_secret_store()
+    except SecretStoreError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+
+
+@router.put("/workspaces/{workspace_id}/connections/{connection_id}/credentials")
+async def store_connection_credentials(
+    workspace_id: UUID,
+    connection_id: UUID,
+    body: ConnectionCredentialsWrite,
+    identity: AuthenticatedIdentity = Depends(get_current_identity),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Store or rotate provider secrets without persisting them in PostgreSQL."""
+    member = await _membership(workspace_id, identity, session)
+    _require_connection_admin(member)
+
+    connection = await session.scalar(select(IntegrationConnection).where(
+        IntegrationConnection.id == connection_id,
+        IntegrationConnection.workspace_id == workspace_id,
+    ))
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Integration connection not found.")
+
+    secret_store = _configured_secret_store()
+    previous_ref = connection.credential_ref
+    # A fresh opaque reference is generated for each write/rotation.
+    new_ref = f"synccore://workspaces/{workspace_id}/connections/{connection_id}/{uuid4()}"
+
+    secret_values = {
+        key: secret.get_secret_value()
+        for key, secret in body.credentials.items()
+    }
+    try:
+        await secret_store.put(new_ref, secret_values)
+    except (SecretStoreError, OSError, ValueError):
+        raise HTTPException(status_code=503, detail="Credentials could not be stored securely.") from None
+
+    connection.credential_ref = new_ref
+    connection.status = "credentials_stored_unverified"
+    connection.sync_enabled = False
+    connection.last_verified_at = None
+    session.add(IntegrationCredentialAudit(
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        provider=connection.provider,
+        action="rotated" if previous_ref else "stored",
+        actor_id=identity.subject,
+    ))
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        try:
+            await secret_store.delete(new_ref)
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail="Connection credential metadata could not be saved.") from None
+
+    if previous_ref:
+        try:
+            await secret_store.delete(previous_ref)
+        except (SecretStoreError, OSError):
+            # The database now references only the replacement. A stale encrypted
+            # orphan is inaccessible through SyncCore and can be removed by maintenance.
+            pass
+
+    return {
+        "connection_id": str(connection.id),
+        "provider": connection.provider,
+        "status": connection.status,
+        "credential_configured": True,
+        "credential_verified": False,
+        "sync_enabled": False,
+        "message": "Credentials are encrypted and stored. Provider verification is a separate step.",
+    }
+
+
+@router.delete("/workspaces/{workspace_id}/connections/{connection_id}/credentials")
+async def revoke_connection_credentials(
+    workspace_id: UUID,
+    connection_id: UUID,
+    identity: AuthenticatedIdentity = Depends(get_current_identity),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Disconnect stored credentials and disable synchronization for the connection."""
+    member = await _membership(workspace_id, identity, session)
+    _require_connection_admin(member)
+
+    connection = await session.scalar(select(IntegrationConnection).where(
+        IntegrationConnection.id == connection_id,
+        IntegrationConnection.workspace_id == workspace_id,
+    ))
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Integration connection not found.")
+    if not connection.credential_ref:
+        return {
+            "connection_id": str(connection.id),
+            "credential_configured": False,
+            "sync_enabled": False,
+            "message": "No stored credentials were present.",
+        }
+
+    previous_ref = connection.credential_ref
+    connection.credential_ref = None
+    connection.status = "pending"
+    connection.sync_enabled = False
+    connection.last_verified_at = None
+    session.add(IntegrationCredentialAudit(
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        provider=connection.provider,
+        action="revoked",
+        actor_id=identity.subject,
+    ))
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise HTTPException(status_code=500, detail="Credential revocation could not be saved.") from None
+
+    secret_deleted = False
+    try:
+        secret_store = _configured_secret_store()
+        await secret_store.delete(previous_ref)
+        secret_deleted = True
+    except (HTTPException, SecretStoreError, OSError):
+        # The reference has already been removed from PostgreSQL, so it cannot be
+        # resolved by SyncCore even when secure-store cleanup is temporarily unavailable.
+        pass
+
+    return {
+        "connection_id": str(connection.id),
+        "credential_configured": False,
+        "sync_enabled": False,
+        "secret_deleted": secret_deleted,
+        "cleanup_pending": not secret_deleted,
+        "message": "Stored credentials were revoked and synchronization remains disabled.",
+    }
