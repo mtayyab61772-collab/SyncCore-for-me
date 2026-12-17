@@ -1,0 +1,80 @@
+"""Versioned business concepts understood by SyncCore."""
+
+from dataclasses import dataclass
+from typing import Iterable
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticConcept:
+    concept_id: str
+    target_path: str
+    label: str
+    description: str
+    data_type: str
+    schema_version: str = "1.0.0"
+    unit: str | None = None
+    required: bool = False
+
+
+DEFAULT_CONCEPTS: tuple[SemanticConcept, ...] = (
+    SemanticConcept("product.name", "product.name", "Product name",
+                    "Human-readable name of the business product.", "string", required=True),
+    SemanticConcept("product.description", "product.description", "Product description",
+                    "Human-readable product description.", "string"),
+    SemanticConcept("product.sku", "product.sku", "Stock keeping unit",
+                    "Business SKU assigned to a stocked or sellable item.", "string"),
+    SemanticConcept("product.identifier.sap_material_number",
+                    "identifiers.sap_material_number", "SAP material number",
+                    "SAP material identifier; separate from other systems' IDs.", "string"),
+    SemanticConcept("product.identifier.sap_product_id", "identifiers.sap_product_id",
+                    "SAP product ID", "Product identifier returned by an SAP API; not assumed to be a SKU.", "string"),
+    SemanticConcept("product.identifier.netsuite_item_id", "identifiers.netsuite_item_id",
+                    "NetSuite item ID", "NetSuite item record identifier; not assumed to be a SKU.", "string"),
+    SemanticConcept("product.identifier.shopify_product_id", "identifiers.shopify_product_id",
+                    "Shopify product ID", "Shopify platform-generated product identifier; not a SKU.", "string"),
+    SemanticConcept("inventory.on_hand.value", "inventory.on_hand.value", "On-hand quantity",
+                    "Physical quantity on hand at a specified location and stock context.", "decimal"),
+    SemanticConcept("inventory.on_hand.unit", "inventory.on_hand.unit", "Inventory unit",
+                    "Unit of measure for the associated inventory quantity.", "string"),
+    SemanticConcept("inventory.on_hand.location_id", "inventory.on_hand.location_id", "Inventory location",
+                    "Plant, warehouse, store or other inventory location.", "string"),
+    SemanticConcept("inventory.reserved.value", "inventory.reserved.value", "Reserved quantity",
+                    "Quantity allocated or reserved and not freely available.", "decimal"),
+    SemanticConcept("inventory.available.value", "inventory.available.value", "Available quantity",
+                    "Quantity explicitly reported as available by the source system.", "decimal"),
+    SemanticConcept("pricing.sales.amount", "pricing.sales.amount", "Sales price",
+                    "Configured selling price with currency and price context.", "decimal"),
+    SemanticConcept("pricing.sales.currency", "pricing.sales.currency", "Sales price currency",
+                    "ISO 4217 currency code for the sales price.", "string"),
+    SemanticConcept("pricing.cost.amount", "pricing.cost.amount", "Cost price",
+                    "Acquisition, standard or another explicitly defined product cost.", "decimal"),
+    SemanticConcept("pricing.cost.currency", "pricing.cost.currency", "Cost price currency",
+                    "ISO 4217 currency code for the cost price.", "string"),
+)
+
+
+class SemanticConceptRegistry:
+    """Read-only lookup for stable, versioned SyncCore business concepts."""
+
+    def __init__(self, concepts: Iterable[SemanticConcept] = DEFAULT_CONCEPTS) -> None:
+        indexed: dict[str, SemanticConcept] = {}
+        for concept in concepts:
+            if concept.concept_id in indexed:
+                raise ValueError(f"Duplicate semantic concept: {concept.concept_id}")
+            indexed[concept.concept_id] = concept
+        self._concepts = indexed
+
+    def get(self, concept_id: str) -> SemanticConcept:
+        try:
+            return self._concepts[concept_id]
+        except KeyError as exc:
+            raise KeyError(f"Unknown SyncCore semantic concept: {concept_id}") from exc
+
+    def list(self, *, prefix: str | None = None) -> tuple[SemanticConcept, ...]:
+        concepts = self._concepts.values()
+        if prefix:
+            concepts = (item for item in concepts if item.concept_id.startswith(prefix))
+        return tuple(sorted(concepts, key=lambda item: item.concept_id))
+
+
+DEFAULT_CONCEPT_REGISTRY = SemanticConceptRegistry()

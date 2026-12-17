@@ -1,0 +1,86 @@
+# SyncCore Phase 3.1 — Deterministic Semantic Mapping Foundation
+
+Status: implementation added locally; verification pending.
+
+## Goal
+
+Create a platform-neutral product data contract and deterministic field-mapping foundation. This milestone deliberately uses no AI, machine learning, LLMs or fuzzy semantic matching.
+
+## Technology choices
+
+- Python: mapping and transformation logic.
+- Pydantic v2: typed canonical data contracts and validation.
+- PostgreSQL/SQLAlchemy: planned persistence for schemas, mapping rules, approvals and versions in a later milestone.
+- Python Decimal: exact decimal handling for prices and quantities.
+- pytest: regression tests.
+
+No new runtime dependency is required for this foundation.
+
+## Canonical Product v1
+
+The initial model separates:
+
+- Provider source reference.
+- System-specific identifiers: SAP material number, SAP API product ID, NetSuite item ID and Shopify product ID.
+- Product attributes: name, description and SKU.
+- Inventory concepts: on-hand, reserved and available quantities, with unit/location context.
+- Pricing concepts: sales price and cost price, each with its own currency.
+
+A platform-generated product ID is not treated as a SKU. A cost/material price is not treated as a sales price. On-hand, reserved and available stock are separate concepts.
+
+## Deterministic mapping behavior
+
+1. Provider-specific rules match exact source paths.
+2. Only approved rules write values into the canonical model.
+3. Transformations are explicit and limited to configured operations.
+4. Unknown concepts, duplicate rules, conflicting values and invalid transformations are reported.
+5. Unapproved stock and price mappings are reported for human review and are not applied.
+6. No fuzzy matching or AI inference occurs.
+
+## Curated example rules
+
+Approved examples:
+- SAP Material Number → SAP-specific material identifier.
+- SAP Product → SAP-specific API product identifier.
+- SAP Material Description → product name.
+- NetSuite Item ID → NetSuite-specific item identifier.
+- NetSuite Display Name → product name.
+- Shopify Product ID → Shopify-specific product identifier.
+- Shopify Title → product name.
+- Shopify SKU → product SKU.
+
+Pending approval:
+- SAP Plant Stock → on-hand quantity (requires stock type, plant/location and unit confirmation).
+- SAP Material Price → sales price (not assumed to be a selling price).
+- NetSuite Location Quantity → on-hand quantity (requires quantity type, location and unit confirmation).
+- NetSuite Sales Price → sales price (requires currency, price-level and effective-date context).
+- Shopify Inventory → available quantity (requires explicit quantity type and location context).
+- Shopify Price → sales price (requires currency and price context).
+
+These field labels are curated examples based on the SyncCore design discussion. They are not a claim that every provider API returns these exact labels. Connector-specific schema discovery and verified API field paths remain a later task.
+
+## Verification
+
+Run from the backend directory:
+
+    .venv\Scripts\python.exe -m pytest tests -q
+
+The automated tests cover:
+- Versioned concept lookup and duplicate concept rejection.
+- Shared canonical product names across providers while keeping IDs separate.
+- Pending/ambiguous stock and price fields.
+- No fuzzy matching.
+- Explicit decimal conversion.
+- Nested source paths.
+- Conflicts, duplicate rules, unknown concepts and unapproved mappings.
+
+## Not included yet
+
+- Database persistence or multi-tenant mapping-rule storage.
+- Provider API schema discovery.
+- Administrator mapping approval UI.
+- Unit and currency conversion.
+- Mapping API endpoints and frontend integration.
+- Automatic bidirectional synchronization.
+
+These are subsequent milestones; this foundation does not enable business-system writes.
