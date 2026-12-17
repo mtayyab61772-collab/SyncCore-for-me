@@ -322,3 +322,26 @@ class SemanticMappingApprovalAudit(Base):
     note: Mapped[str] = mapped_column(String(1000), default="")
     actor_id: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class IntegrationCredentialAudit(Base):
+    """Metadata-only audit trail for credential lifecycle operations."""
+
+    __tablename__ = "integration_credential_audit"
+    __table_args__ = (
+        Index("ix_credential_audit_workspace_created", "workspace_id", "created_at"),
+        Index("ix_credential_audit_connection_created", "connection_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(60))
+    action: Mapped[str] = mapped_column(String(30))
+    actor_id: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
