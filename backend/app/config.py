@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     auth_jwt_issuer: str | None = None
     auth_jwt_audience: str | None = None
 
+    # Connector credential storage is disabled until explicitly configured.
+    # SECRET_ENCRYPTION_KEY must be base64 encoding of 32 random bytes.
+    secret_store_backend: str = "disabled"
+    secret_store_directory: str = str(Path.home() / ".nexafab-synccore" / "secrets")
+    secret_encryption_key: str | None = None
+
     shopify_shop_domain: str | None = None
     shopify_client_id: str | None = None
     shopify_client_secret: str | None = None
