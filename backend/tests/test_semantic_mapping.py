@@ -231,3 +231,32 @@ def test_duplicate_source_path_rules_are_rejected():
     )
     assert result.status == "invalid"
     assert any(issue.code == "DUPLICATE_SOURCE_RULE" for issue in result.issues)
+
+
+def test_rejected_mapping_rule_is_an_error_and_is_never_applied():
+    rule = MappingRule(
+        rule_id="rejected-stock-v1",
+        provider="shopify",
+        source_path="inventory_count",
+        concept_id="inventory.on_hand.value",
+        transforms=("to_decimal",),
+        approved=False,
+        rejected=True,
+        description="This stock mapping was rejected.",
+    )
+    result = SemanticMappingEngine().map_record(
+        provider="shopify",
+        source_record_id="shopify-rejected",
+        source_record={"Title": "Pump", "inventory_count": "15"},
+        rules=[
+            rule,
+            MappingRule(
+                rule_id="approved-title-v1", provider="shopify", source_path="Title",
+                concept_id="product.name", transforms=("trim",), approved=True,
+            ),
+        ],
+    )
+    assert result.status == "invalid"
+    assert result.canonical is not None
+    assert result.canonical.inventory.on_hand.value is None
+    assert any(issue.code == "RULE_REJECTED" for issue in result.issues)

@@ -22,6 +22,7 @@ class MappingRule(BaseModel):
     transforms: tuple[TransformOperation, ...] = ()
     value_map: dict[str, Any] | None = None
     approved: bool = False
+    rejected: bool = False
     version: str = "1"
     description: str = ""
 
@@ -130,7 +131,26 @@ DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
         transforms=("to_decimal",), approved=False,
         description="Requires currency and price context before synchronization.",
     ),
-)
+    # Actual normalized fields exposed by SyncCore's current Shopify connector.
+    MappingRule(
+        rule_id="shopify-connector-external-id-v1", provider="shopify",
+        source_path="external_id", concept_id="product.identifier.shopify_product_id",
+        transforms=("trim",), approved=True,
+        description="Shopify connector DTO product identifier; distinct from SKU.",
+    ),
+    MappingRule(
+        rule_id="shopify-connector-title-v1", provider="shopify",
+        source_path="title", concept_id="product.name",
+        transforms=("trim", "normalize_whitespace"), approved=True,
+        description="Shopify connector DTO product title.",
+    ),
+    MappingRule(
+        rule_id="shopify-total-inventory-review-v1", provider="shopify",
+        source_path="total_inventory", concept_id="inventory.on_hand.value",
+        transforms=("to_decimal",), approved=False,
+        description="Aggregate total inventory requires quantity/location interpretation before mapping.",
+    ),
+ )
 
 
 def get_default_product_rules(provider: str) -> tuple[MappingRule, ...]:

@@ -43,9 +43,15 @@ class SemanticMappingEngine:
     def _get_source_value(record: dict[str, Any], path: str) -> Any:
         current: Any = record
         for segment in path.split("."):
-            if not isinstance(current, dict) or segment not in current:
-                raise KeyError(path)
-            current = current[segment]
+            if isinstance(current, dict) and segment in current:
+                current = current[segment]
+                continue
+            if isinstance(current, list) and segment.isdigit():
+                index = int(segment)
+                if index < len(current):
+                    current = current[index]
+                    continue
+            raise KeyError(path)
         return current
 
     @staticmethod
@@ -202,6 +208,14 @@ class SemanticMappingEngine:
                     code="EMPTY_SOURCE_VALUE", severity="warning",
                     source_path=rule.source_path, concept_id=rule.concept_id,
                     message="Source field exists but contains no value.",
+                ))
+                continue
+
+            if rule.rejected:
+                issues.append(MappingIssue(
+                    code="RULE_REJECTED", severity="error",
+                    source_path=rule.source_path, concept_id=rule.concept_id,
+                    message=rule.description or "This mapping was rejected by a workspace administrator.",
                 ))
                 continue
 

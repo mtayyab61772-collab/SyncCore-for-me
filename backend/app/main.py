@@ -1,5 +1,3 @@
-[Reading 499 lines from start (total: 499 lines, 0 remaining)]
-
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -20,6 +18,7 @@ from app.connectors.sap_s4hana import SAPAPIError, SAPS4HANAConnector
 from app.connectors.zoho_inventory import ZohoInventoryAPIError, ZohoInventoryConnector
 from app.core.connector_registry import get_connector_registry
 from app.api.workspaces import router as workspace_router
+from app.api.semantic_mapping import router as semantic_mapping_router
 
 settings = get_settings()
 shopify = ShopifyConnector(settings)
@@ -60,6 +59,7 @@ app.include_router(shopify_webhook_router)
 app.include_router(event_processing_router)
 app.include_router(shopify_event_router)
 app.include_router(workspace_router)
+app.include_router(semantic_mapping_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -498,4 +498,3 @@ async def get_sync_run_events(
             for event in events
         ]
     }
-

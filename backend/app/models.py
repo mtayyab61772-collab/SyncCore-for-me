@@ -1,5 +1,3 @@
-[Reading 214 lines from start (total: 214 lines, 0 remaining)]
-
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -214,3 +212,113 @@ class IntegrationConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
+
+
+class SemanticConceptRecord(Base):
+    """Persisted, versioned SyncCore semantic vocabulary definitions."""
+
+    __tablename__ = "semantic_concepts"
+    __table_args__ = (
+        UniqueConstraint("concept_id", "schema_version", name="uq_semantic_concept_version"),
+        Index("ix_semantic_concept_id", "concept_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    concept_id: Mapped[str] = mapped_column(String(160))
+    target_path: Mapped[str] = mapped_column(String(255))
+    label: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(String(1000))
+    data_type: Mapped[str] = mapped_column(String(40))
+    schema_version: Mapped[str] = mapped_column(String(40), default="1.0.0")
+    unit: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SemanticSchemaSnapshot(Base):
+    """A sanitized schema description discovered from a provider sample."""
+
+    __tablename__ = "semantic_schema_snapshots"
+    __table_args__ = (
+        Index("ix_semantic_schema_workspace_provider", "workspace_id", "provider", "entity_type"),
+        Index("ix_semantic_schema_hash", "schema_hash"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    integration_connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    schema_version: Mapped[str] = mapped_column(String(64))
+    schema_hash: Mapped[str] = mapped_column(String(64))
+    field_count: Mapped[int] = mapped_column(Integer, default=0)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0)
+    schema_json: Mapped[dict] = mapped_column("schema", JSON, default=dict)
+    source_metadata_json: Mapped[dict] = mapped_column("source_metadata", JSON, default=dict)
+    discovered_by: Mapped[str] = mapped_column(String(255))
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SemanticMappingRuleRecord(Base):
+    """Workspace-scoped deterministic rule with explicit approval state."""
+
+    __tablename__ = "semantic_mapping_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "provider", "entity_type", "source_path", "version",
+            name="uq_semantic_rule_workspace_source_version",
+        ),
+        Index("ix_semantic_rule_lookup", "workspace_id", "provider", "entity_type"),
+        Index("ix_semantic_rule_concept", "workspace_id", "concept_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    source_path: Mapped[str] = mapped_column(String(255))
+    concept_id: Mapped[str] = mapped_column(String(160), index=True)
+    transforms_json: Mapped[list] = mapped_column("transforms", JSON, default=list)
+    value_map_json: Mapped[dict | None] = mapped_column("value_map", JSON, nullable=True)
+    approved: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    approval_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    description: Mapped[str] = mapped_column(String(1000), default="")
+    created_by: Mapped[str] = mapped_column(String(255))
+    approved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class SemanticMappingApprovalAudit(Base):
+    """Append-only approval/rejection history for workspace mapping rules."""
+
+    __tablename__ = "semantic_mapping_approval_audit"
+    __table_args__ = (
+        Index("ix_semantic_approval_rule_created", "mapping_rule_id", "created_at"),
+        Index("ix_semantic_approval_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    mapping_rule_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("semantic_mapping_rules.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(30))
+    previous_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    new_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    actor_id: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

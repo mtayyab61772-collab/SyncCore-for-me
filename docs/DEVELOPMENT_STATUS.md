@@ -1,12 +1,10 @@
-[Reading 78 lines from start (total: 78 lines, 0 remaining)]
-
 # NEXAFAB SyncCore — Development Status
 
-Last updated: 6 December 2026
+Last updated: 17 December 2026
 
 ## Product direction
 
-SyncCore is an existing NEXAFAB integration middleware project evolved into an SAP-focused product. SAP S/4HANA Cloud is the primary ERP integration. Shopify remains a commerce source. The architecture retains reusable connectors, canonical mapping, persistent audit history, webhook ingestion and retry infrastructure.
+SyncCore is a platform-neutral business middleware product intended to connect heterogeneous business systems through schema discovery, a versioned canonical data model, deterministic semantic mapping, transformation, routing and reconciliation. SAP S/4HANA Cloud and Shopify are the first implemented/read-only provider adapters used to validate the architecture. Additional ERP, CRM, WMS, SCM, TMS and commerce systems will be added progressively.
 
 ## Implemented
 
@@ -16,6 +14,10 @@ SyncCore is an existing NEXAFAB integration middleware project evolved into an S
 - SAP S/4HANA Cloud OData V2 read-only connector for Business Partners, Products and Sales Orders.
 - SAP status probe and bounded collection reads.
 - Platform-neutral Shopify product normalization.
+- Deterministic Semantic Mapping Engine foundation with canonical Product v1, a versioned semantic concept registry, provider-specific exact-path rules, explicit transformations and strict value validation.
+- Workspace-scoped schema snapshots, persisted mapping rules and approval/rejection audit history (Phase 3.2).
+- Read-only sample-based schema discovery and mapping preview APIs for the existing Shopify and SAP S/4HANA connectors; provider sample values are not persisted in schema snapshots.
+- Authenticated semantic-mapping dashboard for schema inspection, rule approval/revocation and preview review.
 - Shopify-to-SAP read-only mapping preview. Only exact matches between Shopify SKU and SAP Product ID are shown as candidates; no equivalence is assumed.
 - PostgreSQL models for integration accounts, external record mappings, sync runs and sync events.
 - Shopify webhook ingestion, signature verification, persistence and safe event parking.
@@ -69,6 +71,20 @@ SyncCore is an existing NEXAFAB integration middleware project evolved into an S
 - Backend tests: 61 passed, 1 skipped.
 - Frontend TypeScript/Vite production build passed.
 - Verification used a temporary SQLite database; the configured local/customer PostgreSQL database was not migrated.
+
+## Verified on 17 December 2026 — Phase 3.2 semantic mapping integration
+
+- Added Alembic revision `20261217_0002` for persisted semantic concepts, workspace schema snapshots, workspace mapping rules and approval audit history. The migration is additive and non-destructive.
+- Added authenticated workspace APIs for concept catalogue, provider schema discovery, schema history, mapping-rule listing/creation, owner/admin approvals, approval history and read-only mapping previews.
+- Schema discovery inspects bounded Shopify and SAP connector samples and persists field paths, observed JSON types, nullable flags, sample counts and schema hashes. Sample business values are not persisted in schema snapshots.
+- Curated provider rules are initialized per workspace. Only approved exact-path rules are applied; pending rules generate review warnings.
+- Added mapping approval/rejection audit entries with actor, decision, note and timestamp.
+- Added the Semantic Mapping Engine dashboard page with token/workspace selection, schema inspection, rule approval/revocation, canonical preview and approval history.
+- Backend tests: 79 passed, 1 skipped. Frontend TypeScript/Vite production build passed.
+- API integration tests use a temporary SQLite database and a deterministic mocked Shopify connector. The schema discovery connector call path is implemented, but a live SAP/Shopify discovery run was not possible in this environment.
+- The local development environment currently has no DATABASE_URL, AUTH_JWT_SECRET/issuer/audience, Shopify credentials or SAP credentials configured. Consequently, the real PostgreSQL migration, authenticated UI session and live provider discovery remain unverified here.
+- The existing connector clients use application-level configured credentials; they are not yet selected from workspace IntegrationConnection credential references. This limitation is surfaced in the discovery API response and must be resolved before multi-customer production use.
+- No business-system writes were enabled or performed.
 
 ## Remaining production milestones
 

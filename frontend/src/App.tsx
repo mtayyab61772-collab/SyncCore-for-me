@@ -1,5 +1,3 @@
-[Reading 343 lines from start (total: 343 lines, 0 remaining)]
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertCircle, ArrowLeftRight, Boxes, CheckCircle2, ChevronRight,
@@ -9,7 +7,7 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 type AnyRecord = Record<string, any>;
-type View = "overview" | "integrations" | "products" | "orders" | "inventory" | "sap" | "mapping" | "history" | "events";
+type View = "overview" | "integrations" | "products" | "orders" | "inventory" | "sap" | "mapping" | "semantic" | "history" | "events";
 
 const nav: { id: View; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -19,6 +17,7 @@ const nav: { id: View; label: string }[] = [
   { id: "inventory", label: "Shopify inventory" },
   { id: "sap", label: "SAP data" },
   { id: "mapping", label: "Product mapping" },
+  { id: "semantic", label: "Semantic mapping engine" },
   { id: "history", label: "Sync history" },
   { id: "events", label: "Event processing" },
 ];
@@ -69,6 +68,21 @@ export default function App() {
   const [selectedRun, setSelectedRun] = useState<AnyRecord | null>(null);
   const [eventSummary, setEventSummary] = useState<AnyRecord | null>(null);
   const [eventRows, setEventRows] = useState<AnyRecord[]>([]);
+  const [semanticToken, setSemanticToken] = useState("");
+  const [semanticWorkspaces, setSemanticWorkspaces] = useState<AnyRecord[]>([]);
+  const [semanticWorkspaceId, setSemanticWorkspaceId] = useState("");
+  const [semanticProvider, setSemanticProvider] = useState<"shopify" | "sap_s4hana">("shopify");
+  const [semanticConcepts, setSemanticConcepts] = useState<AnyRecord[]>([]);
+  const [semanticSchemas, setSemanticSchemas] = useState<AnyRecord[]>([]);
+  const [semanticRules, setSemanticRules] = useState<AnyRecord[]>([]);
+  const [semanticAudit, setSemanticAudit] = useState<AnyRecord[]>([]);
+  const [semanticPreview, setSemanticPreview] = useState<AnyRecord | null>(null);
+  const [semanticBusy, setSemanticBusy] = useState(false);
+  const [semanticMessage, setSemanticMessage] = useState("");
+  const [semanticNewSourcePath, setSemanticNewSourcePath] = useState("");
+  const [semanticNewConceptId, setSemanticNewConceptId] = useState("");
+  const [semanticNewTransforms, setSemanticNewTransforms] = useState("");
+  const [semanticNewDescription, setSemanticNewDescription] = useState("");
   const [lastChecked, setLastChecked] = useState<Date | null>(null);
 
   const refreshStatus = useCallback(async () => {
@@ -175,6 +189,138 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : "Unable to retry event."); }
     finally { setLoading(false); }
   }, [loadEvents]);
+
+
+  const semanticApi = useCallback(async <T = AnyRecord,>(path: string, init?: RequestInit): Promise<T> => {
+    if (!semanticToken.trim()) throw new Error("Enter an externally issued workspace access token first.");
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", "Bearer " + semanticToken.trim());
+    return api<T>(path, { ...init, headers });
+  }, [semanticToken]);
+
+  const loadSemanticWorkspaces = useCallback(async () => {
+    setSemanticBusy(true); setSemanticMessage("");
+    try {
+      const result = await semanticApi<{ items: AnyRecord[] }>("/api/v1/workspaces");
+      setSemanticWorkspaces(result.items || []);
+      if (!semanticWorkspaceId && result.items?.length) setSemanticWorkspaceId(result.items[0].id);
+      setSemanticMessage(result.items?.length
+        ? result.items.length + " authorized workspace(s) loaded."
+        : "No active workspaces are available for this identity.");
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Unable to load authorized workspaces.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticWorkspaceId]);
+
+  const refreshSemanticData = useCallback(async () => {
+    if (!semanticWorkspaceId) {
+      setSemanticMessage("Load and select a workspace first.");
+      return;
+    }
+    setSemanticBusy(true); setSemanticMessage("");
+    const base = "/api/v1/workspaces/" + semanticWorkspaceId + "/semantic-mapping";
+    try {
+      const [concepts, rules, schemas, audit] = await Promise.all([
+        semanticApi<{ items: AnyRecord[] }>(base + "/concepts"),
+        semanticApi<{ items: AnyRecord[] }>(base + "/rules"),
+        semanticApi<{ items: AnyRecord[] }>(base + "/schemas"),
+        semanticApi<{ items: AnyRecord[] }>(base + "/approval-history"),
+      ]);
+      setSemanticConcepts(concepts.items || []);
+      setSemanticRules(rules.items || []);
+      setSemanticSchemas(schemas.items || []);
+      setSemanticAudit(audit.items || []);
+      setSemanticMessage("Semantic mapping workspace data refreshed.");
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Unable to load semantic mapping data.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticWorkspaceId]);
+
+  const discoverSemanticSchema = useCallback(async () => {
+    if (!semanticWorkspaceId) { setSemanticMessage("Select a workspace first."); return; }
+    setSemanticBusy(true); setSemanticMessage("");
+    const base = "/api/v1/workspaces/" + semanticWorkspaceId + "/semantic-mapping";
+    try {
+      const result = await semanticApi<{ snapshot: AnyRecord; notice: string }>(
+        base + "/discover/" + semanticProvider, { method: "POST" },
+      );
+      setSemanticSchemas((previous) => [result.snapshot, ...previous.filter((item) => item.id !== result.snapshot.id)]);
+      setSemanticMessage(result.notice);
+      await refreshSemanticData();
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Schema discovery failed.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticProvider, semanticWorkspaceId, refreshSemanticData]);
+
+  const previewSemanticMapping = useCallback(async () => {
+    if (!semanticWorkspaceId) { setSemanticMessage("Select a workspace first."); return; }
+    setSemanticBusy(true); setSemanticMessage("");
+    try {
+      const result = await semanticApi<AnyRecord>(
+        "/api/v1/workspaces/" + semanticWorkspaceId + "/semantic-mapping/preview/" + semanticProvider + "?limit=10",
+        { method: "POST" },
+      );
+      setSemanticPreview(result);
+      setSemanticMessage("Read-only mapping preview completed. No external records were changed.");
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Mapping preview failed.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticProvider, semanticWorkspaceId]);
+
+  const setSemanticApproval = useCallback(async (ruleId: string, approved: boolean) => {
+    if (!semanticWorkspaceId) return;
+    setSemanticBusy(true); setSemanticMessage("");
+    try {
+      await semanticApi(
+        "/api/v1/workspaces/" + semanticWorkspaceId + "/semantic-mapping/rules/" + ruleId + "/approval",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            approved,
+            note: approved ? "Approved from SyncCore semantic mapping dashboard." : "Rejected from SyncCore semantic mapping dashboard.",
+          }),
+        },
+      );
+      setSemanticMessage(approved ? "Mapping rule approved and audit recorded." : "Mapping rule rejected and audit recorded.");
+      await refreshSemanticData();
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Unable to update mapping approval.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticWorkspaceId, refreshSemanticData]);
+
+  const createSemanticRule = useCallback(async () => {
+    if (!semanticWorkspaceId || !semanticNewSourcePath.trim() || !semanticNewConceptId) {
+      setSemanticMessage("Choose a concept and enter a source field path first.");
+      return;
+    }
+    setSemanticBusy(true); setSemanticMessage("");
+    try {
+      const transforms = semanticNewTransforms.split(",").map((item) => item.trim()).filter(Boolean);
+      await semanticApi(
+        "/api/v1/workspaces/" + semanticWorkspaceId + "/semantic-mapping/rules?provider=" + semanticProvider,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_path: semanticNewSourcePath.trim(),
+            concept_id: semanticNewConceptId,
+            transforms,
+            description: semanticNewDescription.trim(),
+          }),
+        },
+      );
+      setSemanticNewSourcePath("");
+      setSemanticNewConceptId("");
+      setSemanticNewTransforms("");
+      setSemanticNewDescription("");
+      setSemanticMessage("Custom mapping rule created in pending-review state.");
+      await refreshSemanticData();
+    } catch (e) {
+      setSemanticMessage(e instanceof Error ? e.message : "Unable to create the mapping rule.");
+    } finally { setSemanticBusy(false); }
+  }, [semanticApi, semanticWorkspaceId, semanticProvider, semanticNewSourcePath,
+      semanticNewConceptId, semanticNewTransforms, semanticNewDescription, refreshSemanticData]);
 
   useEffect(() => { void refreshStatus(); void loadShopify(); void loadSapData(); }, [refreshStatus, loadShopify, loadSapData]);
   useEffect(() => {
@@ -306,6 +452,169 @@ export default function App() {
     <section className="transfer-panel"><div className="transfer-panel-heading"><div><div className="eyebrow">WRITE CAPABILITY</div><h3>SAP synchronization is not enabled</h3><p>The shared SAP sandbox is read-only. Controlled writes require a customer-authorized SAP tenant, verified API permissions and SAP-specific field mapping.</p></div><Status connected={false} label="Writes locked" /></div><div className="transfer-locked"><ShieldCheck size={16} /><span>No SAP or Shopify business records can be created, updated or deleted from this environment.</span></div></section>
   </section>;
 
+  const renderSemantic = () => {
+    const selectedWorkspace = semanticWorkspaces.find((workspace) => workspace.id === semanticWorkspaceId);
+    const canApprove = ["owner", "admin"].includes(selectedWorkspace?.role);
+    const providerRules = semanticRules.filter((rule) => rule.provider === semanticProvider);
+    const providerSchemas = semanticSchemas.filter((schema) => schema.provider === semanticProvider);
+    const approvedCount = providerRules.filter((rule) => rule.approved).length;
+    const pendingCount = providerRules.length - approvedCount;
+    return <div className="semantic-workbench">
+      <section className="panel-card">
+        <div className="section-heading compact">
+          <div><div className="eyebrow">WORKSPACE SECURITY</div><h2>Connect your authorized workspace</h2></div>
+          <ShieldCheck size={19} />
+        </div>
+        <div className="semantic-auth-grid">
+          <label className="semantic-field semantic-token-field">
+            <span>Externally issued access token</span>
+            <input type="password" autoComplete="off" value={semanticToken}
+              onChange={(event) => setSemanticToken(event.target.value)}
+              placeholder="Paste workspace JWT access token" />
+          </label>
+          <button className="button button-primary semantic-load-button" onClick={() => void loadSemanticWorkspaces()} disabled={semanticBusy || !semanticToken.trim()}>
+            <ShieldCheck size={15} /> Load workspaces
+          </button>
+          <label className="semantic-field">
+            <span>Active workspace</span>
+            <select value={semanticWorkspaceId} onChange={(event) => setSemanticWorkspaceId(event.target.value)}>
+              <option value="">Select authorized workspace</option>
+              {semanticWorkspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name} · {workspace.role}</option>)}
+            </select>
+          </label>
+          <button className="button button-secondary semantic-load-button" onClick={() => void refreshSemanticData()} disabled={semanticBusy || !semanticWorkspaceId}>
+            <RefreshCw size={15} /> Refresh workspace data
+          </button>
+        </div>
+        <p className="muted-copy semantic-security-note">
+          SyncCore verifies this token through its configured issuer, audience and signature. This dashboard does not create tokens.
+          The token is kept only in this page's current memory and is not saved to browser storage.
+        </p>
+      </section>
+
+      <section className="panel-card">
+        <div className="section-heading compact">
+          <div><div className="eyebrow">READ-ONLY SCHEMA DISCOVERY</div><h2>Inspect connected provider data</h2></div>
+          <FileSearch size={19} />
+        </div>
+        <div className="semantic-toolbar">
+          <label className="semantic-field semantic-provider-field">
+            <span>Provider</span>
+            <select value={semanticProvider} onChange={(event) => setSemanticProvider(event.target.value as "shopify" | "sap_s4hana")}>
+              <option value="shopify">Shopify</option>
+              <option value="sap_s4hana">SAP S/4HANA</option>
+            </select>
+          </label>
+          <button className="button button-primary" onClick={() => void discoverSemanticSchema()} disabled={semanticBusy || !semanticWorkspaceId}>
+            <FileSearch size={15} /> Discover schema
+          </button>
+          <button className="button button-secondary" onClick={() => void previewSemanticMapping()} disabled={semanticBusy || !semanticWorkspaceId}>
+            <Activity size={15} /> Preview mapping
+          </button>
+        </div>
+        <div className="semantic-metrics">
+          <div><span>Concepts</span><strong>{semanticConcepts.length}</strong></div>
+          <div><span>Provider rules</span><strong>{providerRules.length}</strong></div>
+          <div><span>Approved rules</span><strong className="good-number">{approvedCount}</strong></div>
+          <div><span>Pending review</span><strong className="warn-number">{pendingCount}</strong></div>
+          <div><span>Schema snapshots</span><strong>{providerSchemas.length}</strong></div>
+        </div>
+        {providerSchemas.length > 0 ? <div className="semantic-schema-list">
+          {providerSchemas.slice(0, 3).map((snapshot) => <article className="semantic-schema-card" key={snapshot.id}>
+            <div className="semantic-schema-head">
+              <div><strong>{snapshot.provider} · {snapshot.entity_type}</strong><small>{snapshot.schema_version} · {snapshot.schema_hash?.slice(0, 12)}</small></div>
+              <span>{snapshot.field_count} fields · {snapshot.sample_count} samples</span>
+            </div>
+            <div className="table-scroll"><table><thead><tr><th>Observed field path</th><th>JSON types</th><th>Nullable</th></tr></thead>
+              <tbody>{(snapshot.schema?.fields || []).slice(0, 30).map((field: AnyRecord) => <tr key={field.path}>
+                <td><code>{field.path}</code></td><td>{(field.types || []).join(" | ")}</td><td>{field.nullable ? "Yes" : "No"}</td>
+              </tr>)}</tbody></table></div>
+          </article>)}
+        </div> : <div className="empty-state semantic-empty"><FileSearch size={25} /><strong>No discovered schema yet</strong><span>Choose Shopify or SAP and run read-only discovery. Sample values are not stored in the schema snapshot.</span></div>}
+      </section>
+
+      <section className="panel-card">
+        <div className="section-heading compact">
+          <div><div className="eyebrow">DETERMINISTIC FIELD RULES</div><h2>Mapping review and approval</h2></div>
+          <ArrowLeftRight size={19} />
+        </div>
+        {!semanticWorkspaceId ? <div className="empty-state semantic-empty"><strong>Workspace required</strong><span>Load a workspace before viewing or approving rules.</span></div> :
+          providerRules.length === 0 ? <div className="empty-state semantic-empty"><strong>No rules registered</strong><span>Discover this provider's schema to initialize its curated mapping rules.</span></div> :
+          <div className="table-scroll"><table><thead><tr><th>Source field</th><th>Canonical concept</th><th>Transformations</th><th>Version</th><th>Approval</th><th>Action</th></tr></thead>
+            <tbody>{providerRules.map((rule) => <tr key={rule.id}>
+              <td><strong>{rule.source_path}</strong><small className="table-subline">{rule.description || "No additional rule notes."}</small></td>
+              <td><code>{rule.concept_id}</code></td>
+              <td>{(rule.transforms || []).join(", ") || "None"}</td>
+              <td>v{rule.version}</td>
+              <td><Status connected={rule.approved} label={rule.approved ? "Approved" : rule.approval_status === "rejected" ? "Rejected" : "Pending review"} /></td>
+              <td>{canApprove ? <div className="semantic-row-actions">
+                {!rule.approved && <button className="button button-primary semantic-small-button" onClick={() => void setSemanticApproval(rule.id, true)} disabled={semanticBusy}>Approve</button>}
+                {rule.approved && <button className="button button-secondary semantic-small-button" onClick={() => void setSemanticApproval(rule.id, false)} disabled={semanticBusy}>Revoke</button>}
+              </div> : <span className="muted-copy">Owner/admin only</span>}</td>
+            </tr>)}</tbody></table></div>}
+        {canApprove && <div className="semantic-create-rule">
+          <div className="eyebrow">CREATE A CUSTOM MAPPING</div>
+          <div className="semantic-create-grid">
+            <label className="semantic-field">
+              <span>Source field path</span>
+              <input value={semanticNewSourcePath} onChange={(event) => setSemanticNewSourcePath(event.target.value)}
+                placeholder="e.g. variants.0.sku" />
+            </label>
+            <label className="semantic-field">
+              <span>Canonical concept</span>
+              <select value={semanticNewConceptId} onChange={(event) => setSemanticNewConceptId(event.target.value)}>
+                <option value="">Select a semantic concept</option>
+                {semanticConcepts.map((concept) => <option key={concept.concept_id} value={concept.concept_id}>{concept.concept_id} · {concept.label}</option>)}
+              </select>
+            </label>
+            <label className="semantic-field">
+              <span>Transformations (comma-separated)</span>
+              <input value={semanticNewTransforms} onChange={(event) => setSemanticNewTransforms(event.target.value)}
+                placeholder="trim, to_decimal" />
+            </label>
+            <label className="semantic-field">
+              <span>Rule notes</span>
+              <input value={semanticNewDescription} onChange={(event) => setSemanticNewDescription(event.target.value)}
+                placeholder="Describe the business meaning and constraints" />
+            </label>
+          </div>
+          <div className="semantic-create-footer">
+            <small>New rules are always saved as pending. The engine supports exact dotted paths and numeric array indexes such as variants.0.sku.</small>
+            <button className="button button-primary" onClick={() => void createSemanticRule()} disabled={semanticBusy || !semanticWorkspaceId}>
+              <ArrowLeftRight size={14} /> Create pending rule
+            </button>
+          </div>
+        </div>}
+        <p className="muted-copy semantic-security-note">Only approved, exact-path rules are applied. Uncertain inventory and price semantics remain blocked until an authorized workspace owner or admin approves the rule.</p>
+      </section>
+
+      {semanticPreview && <section className="panel-card">
+        <div className="section-heading compact"><div><div className="eyebrow">LIVE CONNECTOR SAMPLE</div><h2>Canonical mapping preview</h2></div><Activity size={19} /></div>
+        <div className="semantic-metrics">
+          <div><span>Records reviewed</span><strong>{semanticPreview.summary?.records_reviewed ?? 0}</strong></div>
+          <div><span>Ready</span><strong className="good-number">{semanticPreview.summary?.ready ?? 0}</strong></div>
+          <div><span>Needs review</span><strong className="warn-number">{semanticPreview.summary?.needs_review ?? 0}</strong></div>
+          <div><span>Invalid</span><strong>{semanticPreview.summary?.invalid ?? 0}</strong></div>
+        </div>
+        <div className="mapping-banner"><ShieldCheck size={17} /><div><strong>Read-only preview · zero writes</strong><small>{semanticPreview.notice}</small></div><span>{semanticPreview.provider}</span></div>
+        {(semanticPreview.items || []).map((item: AnyRecord, index: number) => <article className="semantic-preview-card" key={item.canonical?.source?.record_id || index}>
+          <div className="semantic-preview-head"><strong>{item.canonical?.product?.name || item.canonical?.source?.record_id || "Unidentified record"}</strong><Status connected={item.status === "ready"} label={item.status} /></div>
+          <pre>{JSON.stringify(item.canonical, null, 2)}</pre>
+          {(item.issues || []).map((issue: AnyRecord, issueIndex: number) => <div className="semantic-issue" key={issueIndex}><AlertCircle size={13} /><span>{issue.code}: {issue.message}</span></div>)}
+        </article>)}
+      </section>}
+
+      <section className="panel-card">
+        <div className="section-heading compact"><div><div className="eyebrow">IMMUTABLE DECISION HISTORY</div><h2>Approval audit</h2></div><ShieldCheck size={19} /></div>
+        {semanticAudit.length ? <div className="table-scroll"><table><thead><tr><th>Rule</th><th>Decision</th><th>Actor</th><th>Note</th><th>Date</th></tr></thead><tbody>
+          {semanticAudit.map((item) => <tr key={item.id}><td><code>{item.mapping_rule_id?.slice(0, 8)}</code></td><td><Status connected={item.new_approved} label={item.action} /></td><td>{item.actor_id}</td><td>{item.note || "—"}</td><td>{fmt(item.created_at)}</td></tr>)}
+        </tbody></table></div> : <div className="empty-state semantic-empty"><strong>No approval decisions yet</strong><span>Approvals and revocations will appear here with actor and timestamp.</span></div>}
+      </section>
+      {semanticBusy && <div className="semantic-busy"><LoaderCircle className="spin" size={15} /> Working with the semantic mapping API…</div>}
+      {semanticMessage && <div className="alert semantic-message"><CheckCircle2 size={16} />{semanticMessage}</div>}
+    </div>;
+  };
+
   const renderHistory = () => <section className="panel-card data-panel">
     <div className="table-toolbar"><div><div className="eyebrow">PERSISTENT AUDIT HISTORY</div><div className="record-count">{runs.length} saved mapping previews</div></div><button className="button button-secondary" onClick={() => void loadHistory()} disabled={loading}><RefreshCw size={15} /> Refresh</button></div>
     {runs.length ? <div className="table-scroll"><table><thead><tr><th>Run</th><th>Data flow</th><th>Mode</th><th>Records</th><th>Status</th><th></th></tr></thead><tbody>{runs.map((run) => <tr key={run.id}><td><strong>{run.id.slice(0, 8)}</strong></td><td>{run.source_provider} → {run.target_provider}<small className="table-subline">{run.entity_type}</small></td><td>{run.mode}</td><td>{run.succeeded_records} / {run.total_records}</td><td><Status connected={run.status === "completed"} label={run.status} /></td><td><button className="text-button" onClick={() => void loadRunEvents(run)}>View events <ChevronRight size={14} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><Activity size={26} /><strong>No saved previews yet</strong><span>Run & save a SAP product mapping preview to create the first audit record.</span></div>}
@@ -323,11 +632,11 @@ export default function App() {
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand-lockup"><div className="brand-mark"><Command size={19} /></div><div className="brand-name">NEXAFAB<span>SYNC<span className="brand-accent">CORE</span></span></div></div>
       <div className="workspace-switch"><div className="workspace-avatar">N</div><div><strong>NEXAFAB Workspace</strong><small>SAP integration environment</small></div></div>
-      <div className="nav-label">WORKSPACE</div><nav className="side-nav">{nav.map((item) => <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => setView(item.id)}><span>{item.id === "overview" ? <Activity size={17} /> : item.id === "integrations" ? <Layers3 size={17} /> : item.id === "products" ? <Package size={17} /> : item.id === "orders" ? <ShoppingBag size={17} /> : item.id === "inventory" ? <Boxes size={17} /> : item.id === "sap" ? <Database size={17} /> : item.id === "mapping" ? <ArrowLeftRight size={17} /> : item.id === "history" ? <FileSearch size={17} /> : <Zap size={17} />}</span><span>{item.label}</span>{item.id === "integrations" && sapStatus?.connected && <i className="nav-live-dot" />}</button>)}</nav>
+      <div className="nav-label">WORKSPACE</div><nav className="side-nav">{nav.map((item) => <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => setView(item.id)}><span>{item.id === "overview" ? <Activity size={17} /> : item.id === "integrations" ? <Layers3 size={17} /> : item.id === "products" ? <Package size={17} /> : item.id === "orders" ? <ShoppingBag size={17} /> : item.id === "inventory" ? <Boxes size={17} /> : item.id === "sap" ? <Database size={17} /> : item.id === "mapping" ? <ArrowLeftRight size={17} /> : item.id === "semantic" ? <FileSearch size={17} /> : item.id === "history" ? <FileSearch size={17} /> : <Zap size={17} />}</span><span>{item.label}</span>{item.id === "integrations" && sapStatus?.connected && <i className="nav-live-dot" />}</button>)}</nav>
       <div className="sidebar-bottom"><div className="environment-card"><div><span className="env-dot" />Development environment</div><small>SAP sandbox · read-only access</small></div><div className="profile-row"><div className="profile-avatar">N</div><div><strong>NEXAFAB</strong><small>Product workspace</small></div></div></div>
     </aside>
     <main className="main-area"><header className="topbar"><div className="topbar-left"><span className="breadcrumb-muted">Workspace</span><ChevronRight size={14} /><span>{title}</span></div><div className="topbar-right"><span className="secure-label"><ShieldCheck size={14} /> Secure workspace</span><button className="icon-button" onClick={() => { void refreshStatus(); void loadShopify(); void loadSapData(); }} aria-label="Refresh all"><RefreshCw size={16} /></button></div></header>
-      <div className="content-area"><div className="page-heading"><div><div className="eyebrow">NEXAFAB SYNCCORE</div><h1>{title}</h1><p>{view === "mapping" ? "Review Shopify product identifiers against SAP sample data without changing either system." : view === "sap" ? "Inspect read-only SAP S/4HANA Cloud sandbox records." : view === "events" ? "Monitor durable webhook and event processing without enabling business writes." : "Monitor your connected commerce and enterprise systems."}</p></div><div className="heading-actions"><span className="last-sync">{lastChecked ? `Checked ${lastChecked.toLocaleTimeString()}` : "Awaiting first check"}</span><button className="button button-secondary" onClick={() => void refreshStatus()} disabled={loading}>{loading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh</button></div></div>
+      <div className="content-area"><div className="page-heading"><div><div className="eyebrow">NEXAFAB SYNCCORE</div><h1>{title}</h1><p>{view === "mapping" ? "Review Shopify product identifiers against SAP sample data without changing either system." : view === "semantic" ? "Discover provider schemas, manage deterministic mappings and review workspace approvals." : view === "sap" ? "Inspect read-only SAP S/4HANA Cloud sandbox records." : view === "events" ? "Monitor durable webhook and event processing without enabling business writes." : "Monitor your connected commerce and enterprise systems."}</p></div><div className="heading-actions"><span className="last-sync">{lastChecked ? `Checked ${lastChecked.toLocaleTimeString()}` : "Awaiting first check"}</span><button className="button button-secondary" onClick={() => void refreshStatus()} disabled={loading}>{loading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh</button></div></div>
         {error && <div className="alert alert-error"><AlertCircle size={17} />{error}</div>}
         {view === "overview" && renderOverview()}
         {view === "integrations" && renderIntegrations()}

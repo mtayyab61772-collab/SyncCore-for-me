@@ -1,5 +1,3 @@
-[Reading 40 lines from start (total: 40 lines, 0 remaining)]
-
 from alembic import command
 from alembic.config import Config
 from pathlib import Path
@@ -30,7 +28,16 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
 
     verify_engine = create_engine(sync_url)
     tables = set(inspect(verify_engine).get_table_names())
-    assert {"integration_accounts", "workspaces", "workspace_members", "integration_connections"}.issubset(tables)
+    assert {
+        "integration_accounts",
+        "workspaces",
+        "workspace_members",
+        "integration_connections",
+        "semantic_concepts",
+        "semantic_schema_snapshots",
+        "semantic_mapping_rules",
+        "semantic_mapping_approval_audit",
+    }.issubset(tables)
     with verify_engine.connect() as connection:
         row = connection.execute(text(
             "SELECT external_account_id, status FROM integration_accounts "
@@ -38,5 +45,5 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
         )).one()
         assert row == ("legacy-store", "connected")
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert version == "20261216_0001"
+        assert version == "20261217_0002"
     verify_engine.dispose()
