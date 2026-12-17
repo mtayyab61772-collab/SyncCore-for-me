@@ -94,3 +94,16 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 4. Implement inventory and sales-order flows separately after customer field mapping and permissions are validated.
 5. Build a separate SAP Business One connector if target customers require it.
 6. Run end-to-end tests against authorized synthetic customer data before any production launch.
+
+## Verified on 17 December 2026 — Phase 4.1 workspace-aware credential foundation
+
+- Added AES-256-GCM encrypted file-backed secret storage. Secrets are stored outside PostgreSQL; database connection records retain only opaque credential references.
+- Secret storage fails closed by default and can be enabled explicitly with SECRET_STORE_BACKEND=encrypted_file and a base64-encoded 32-byte SECRET_ENCRYPTION_KEY. The key and encrypted files are kept outside the Git repository.
+- Added owner/admin-only credential store/rotate and revoke APIs. Request values are masked with Pydantic SecretStr, and response/validation tests verify that secrets are not echoed.
+- Credential rotation creates a new reference before switching the database pointer; revocation removes the pointer and disables synchronization even if encrypted-file cleanup is temporarily unavailable.
+- Added workspace-authorized credential resolution. It requires active membership and checks both workspace_id and connection_id, preventing cross-workspace connection lookup.
+- Added metadata-only credential lifecycle audit records and additive Alembic revision 20261217_0003.
+- Added tests for encryption, wrong-key rejection, deletion, key validation, workspace isolation, authorization, non-disclosure, rotation, revocation and audit history.
+- Backend tests: 82 passed, 1 skipped. The tests and migration regression use temporary SQLite databases and in-memory/fake credentials; no live customer secrets or provider tokens were used.
+- The encrypted-file backend is a local/self-hosted implementation. A HashiCorp Vault/AWS Secrets Manager adapter, external key-management integration and operational key-rotation workflow are not included.
+- Shopify, SAP and Zoho connector clients still use their existing application-level configuration; they do not yet obtain credentials through the workspace resolver. Provider OAuth, token refresh and live credential verification are the next integration work. Synchronization remains disabled for newly stored credentials.
