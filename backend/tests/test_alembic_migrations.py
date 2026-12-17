@@ -37,6 +37,7 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
         "semantic_schema_snapshots",
         "semantic_mapping_rules",
         "semantic_mapping_approval_audit",
+        "integration_credential_audit",
     }.issubset(tables)
     with verify_engine.connect() as connection:
         row = connection.execute(text(
@@ -45,5 +46,5 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
         )).one()
         assert row == ("legacy-store", "connected")
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert version == "20261217_0002"
+        assert version == "20261217_0003"
     verify_engine.dispose()
