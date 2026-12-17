@@ -1,6 +1,6 @@
 # SyncCore Phase 3.1 — Deterministic Semantic Mapping Foundation
 
-Status: implementation added locally; verification pending.
+Status: implemented and verified locally on 17 December 2026.
 
 ## Goal
 
@@ -60,6 +60,9 @@ Pending approval:
 These field labels are curated examples based on the SyncCore design discussion. They are not a claim that every provider API returns these exact labels. Connector-specific schema discovery and verified API field paths remain a later task.
 
 ## Verification
+
+- Full backend test suite on 17 December 2026: 75 passed, 1 skipped.
+- New semantic-mapping regression tests: 14.
 
 Run from the backend directory:
 
