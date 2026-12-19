@@ -178,3 +178,10 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added preflight checks for two-person approval, approval expiry, safety freshness, exact identity, connection state, preview status, and approved fingerprints.
 - Internal dry-run records preflight only and performs no provider request. Live execution attempts are recorded as blocked (PROVIDER_WRITE_ADAPTER_DISABLED).
 - Added migration 20261219_0008. Provider write adapters remain disabled; Shopify/SAP writes were not attempted.
+
+## Implemented on 19 December 2026 — Phase 5.6 Shopify controlled product write adapter
+
+- Added a Shopify Admin GraphQL productUpdate connector method using the 2026-10 identifier/product argument form.
+- Added a strict product-level field allowlist (title, vendor, descriptionHtml), write_products scope verification, pre-write updatedAt comparison, and returned product identity validation.
+- Added SHOPIFY_WRITE_ENABLED default-off kill switch and adapter-level tests. Variant SKU/price and inventory writes are excluded.
+- Adapter is not wired into the Phase 5.5 execution endpoint; live execution remains blocked. No real Shopify API write was attempted.
