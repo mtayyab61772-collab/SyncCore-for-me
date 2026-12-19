@@ -107,3 +107,17 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Backend tests: 82 passed, 1 skipped. The tests and migration regression use temporary SQLite databases and in-memory/fake credentials; no live customer secrets or provider tokens were used.
 - The encrypted-file backend is a local/self-hosted implementation. A HashiCorp Vault/AWS Secrets Manager adapter, external key-management integration and operational key-rotation workflow are not included.
 - Shopify, SAP and Zoho connector clients still use their existing application-level configuration; they do not yet obtain credentials through the workspace resolver. Provider OAuth, token refresh and live credential verification are the next integration work. Synchronization remains disabled for newly stored credentials.
+
+## Implemented on 19 December 2026 — Phase 4.2 workspace-aware connector integration
+
+- Added workspace-scoped connector construction in `backend/app/services/workspace_connectors.py`. Each request builds an isolated Shopify or SAP client from the authenticated connection's resolved secret values rather than using the process-wide provider credential singleton.
+- Added owner/admin-only `POST /api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify`. It verifies provider identity with a read-only request, persists connection status and Shopify granted scopes, writes metadata-only audit events, and leaves synchronization disabled.
+- Added bounded `GET /api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/{entity_type}` for Shopify products/orders/inventory and SAP products/business-partners/sales-orders/material-stock. Provider data reads require an active workspace membership and a previously verified connection.
+- Shopify workspace connections use `configuration.shop_domain` (or the external account ID) plus encrypted `client_id` and `client_secret` values. The returned Shopify store domain must match the configured workspace connection.
+- SAP workspace connections use an encrypted `api_key`, but remain pinned to the existing public SAP Business Accelerator Hub sandbox. Customer-tenant URLs, customer OAuth and write access are not enabled.
+- Updated the connector catalog: Shopify and SAP are now marked workspace-connection ready. Zoho remains partial and is not workspace credential integrated.
+- Added application-level request-validation error redaction so malformed credential payloads cannot echo raw request inputs or validation context. Updated CORS to permit existing credential PUT/DELETE requests.
+- Focused connector/credential tests: 16 passed. Full backend suite: 91 passed, 1 skipped. No live provider credentials were used; live Shopify/SAP verification remains pending.
+- All supported operations in this milestone are read-only. `sync_enabled` remains false, and no business-system writes were enabled or performed.
+
+[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
