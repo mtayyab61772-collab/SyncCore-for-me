@@ -625,3 +625,27 @@ class WorkspaceSyncExecutionAuthorizationAudit(Base):
     note: Mapped[str] = mapped_column(String(1000), default="")
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+class WorkspaceSyncExecutionAttempt(Base):
+    """Idempotent execution-attempt ledger; Phase 5.5 is dry-run only."""
+
+    __tablename__ = "workspace_sync_execution_attempts"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "attempt_key", name="uq_workspace_execution_attempt_key"),
+        Index("ix_execution_attempt_run_created", "workspace_id", "run_id", "created_at"),
+        Index("ix_execution_attempt_operation_status", "workspace_id", "operation_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True)
+    operation_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("workspace_sync_operations.id", ondelete="CASCADE"), index=True)
+    authorization_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("workspace_sync_execution_authorizations.id", ondelete="RESTRICT"), index=True)
+    attempt_key: Mapped[str] = mapped_column(String(64), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="dry_run")
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    reason_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    result_json: Mapped[dict] = mapped_column("result", JSON, default=dict)
+    requested_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
