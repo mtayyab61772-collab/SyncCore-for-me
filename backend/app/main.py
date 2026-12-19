@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.errors import install_safe_validation_error_handler
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +51,7 @@ app = FastAPI(
     description="SAP-focused business-system integration and synchronization API.",
     lifespan=lifespan,
 )
+install_safe_validation_error_handler(app)
 
 from app.services.shopify_webhooks import router as shopify_webhook_router
 from app.api.events import router as event_processing_router
@@ -65,7 +67,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-SyncCore-Write-Token"],
 )
 
