@@ -144,6 +144,13 @@ DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
         transforms=("trim", "normalize_whitespace"), approved=True,
         description="Shopify connector DTO product title.",
     ),
+
+    MappingRule(
+        rule_id="shopify-connector-single-variant-sku-v1", provider="shopify",
+        source_path="sku", concept_id="product.sku",
+        transforms=("trim",), approved=True,
+        description="Uses the sole variant SKU only when the Shopify product contains exactly one variant.",
+    ),
     MappingRule(
         rule_id="shopify-total-inventory-review-v1", provider="shopify",
         source_path="total_inventory", concept_id="inventory.on_hand.value",
