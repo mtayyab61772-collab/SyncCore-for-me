@@ -1,5 +1,3 @@
-[Reading 54 lines from start (total: 54 lines, 0 remaining)]
-
 from app.core.connector_registry import (
     ConnectorDefinition,
     ConnectorRegistry,
@@ -16,11 +14,12 @@ def test_default_registry_distinguishes_implemented_and_planned_connectors():
     assert registry.get("woocommerce").implementation_status == "planned"
 
 
-def test_existing_connectors_are_not_marked_multi_account_ready_prematurely():
+def test_workspace_integrated_connectors_are_multi_account_ready():
     registry = get_connector_registry()
 
-    for provider in ("shopify", "sap_s4hana", "zoho_inventory"):
-        assert registry.get(provider).multi_account_ready is False
+    assert registry.get("shopify").multi_account_ready is True
+    assert registry.get("sap_s4hana").multi_account_ready is True
+    assert registry.get("zoho_inventory").multi_account_ready is False
 
 
 def test_registry_can_filter_by_category_and_hide_planned_connectors():
