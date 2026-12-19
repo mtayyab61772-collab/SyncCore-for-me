@@ -1,5 +1,3 @@
-[Reading 165 lines from start (total: 165 lines, 0 remaining)]
-
 """Central catalog for SyncCore provider connectors.
 
 The catalog describes verified code capability separately from product plans.
@@ -85,13 +83,14 @@ def build_default_registry() -> ConnectorRegistry:
             "product", "variant", "order", "inventory", "location",
         ),
         supported_operations=("read", "webhook_ingestion"),
-        authentication="organization_app_client_credentials",
-        account_mode="single_environment_config",
-        multi_account_ready=False,
+        authentication="workspace_client_credentials_grant",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
         implementation_file="backend/app/connectors/shopify.py",
         notes=(
-            "Current client reads one configured store. Per-connection OAuth "
-            "credentials and multi-store routing are not implemented yet."
+            "Workspace verification and read-only data requests resolve each "
+            "connection's own shop domain, client ID and client secret. Writes "
+            "and synchronization remain disabled."
         ),
     ))
 
@@ -104,14 +103,14 @@ def build_default_registry() -> ConnectorRegistry:
             "product", "business_partner", "sales_order", "material_stock",
         ),
         supported_operations=("read",),
-        authentication="public_sandbox_api_key",
-        account_mode="single_environment_config",
-        multi_account_ready=False,
+        authentication="workspace_sandbox_api_key",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
         implementation_file="backend/app/connectors/sap_s4hana.py",
         notes=(
-            "Connected to a shared public read-only sandbox. Business-record "
-            "writes are deliberately blocked; a customer-authorized tenant "
-            "is required for future write support."
+            "Each workspace connection supplies its own API key for the "
+            "approved shared public read-only sandbox. Customer-tenant URLs, "
+            "OAuth and business-record writes are not enabled."
         ),
     ))
 
