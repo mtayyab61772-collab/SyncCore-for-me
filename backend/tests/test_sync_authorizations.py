@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import sync_authorizations as authorization_api
+from app.api import sync_execution as execution_api
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -322,6 +323,65 @@ async def test_fingerprint_change_after_request_marks_authorization_stale():
             )
             assert authorization.status == "stale"
             assert authorization.decided_by is None
+    finally:
+        await client.aclose()
+        await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_controlled_execution_dry_run_is_idempotent_and_live_mode_fails_closed():
+    (
+        engine, _, identity_state, client,
+        workspace_id, run_id, operation_id,
+    ) = await _setup_app()
+    client._transport.app.include_router(execution_api.router)
+    base = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}"
+    try:
+        requested = await client.post(
+            f"{base}/operations/{operation_id}/authorization-requests",
+            json={"reason": "Reviewed the approved operation before dry run."},
+        )
+        assert requested.status_code == 201, requested.text
+        authorization_id = requested.json()["authorization"]["id"]
+        identity_state["subject"] = "approver"
+        approved = await client.post(
+            f"{base}/authorizations/{authorization_id}/decision",
+            json={"approved": True, "note": "Approved after reviewing operation fingerprints."},
+        )
+        assert approved.status_code == 200, approved.text
+        identity_state["subject"] = "requester"
+
+        dry_run = await client.post(
+            f"{base}/operations/{operation_id}/execution-attempts",
+            json={"mode": "dry_run"},
+        )
+        assert dry_run.status_code == 201, dry_run.text
+        attempt = dry_run.json()["attempt"]
+        assert attempt["status"] == "dry_run_completed"
+        assert attempt["result"]["provider_call_performed"] is False
+        assert attempt["result"]["writes_performed"] == 0
+
+        replay = await client.post(
+            f"{base}/operations/{operation_id}/execution-attempts",
+            json={"mode": "dry_run"},
+        )
+        assert replay.status_code == 201
+        assert replay.json()["replayed"] is True
+        assert replay.json()["attempt"]["id"] == attempt["id"]
+
+        live = await client.post(
+            f"{base}/operations/{operation_id}/execution-attempts",
+            json={"mode": "execute"},
+        )
+        assert live.status_code == 201, live.text
+        blocked = live.json()["attempt"]
+        assert blocked["status"] == "blocked"
+        assert blocked["reason_code"] == "PROVIDER_WRITE_ADAPTER_DISABLED"
+        assert blocked["result"]["writes_performed"] == 0
+
+        history = await client.get(f"{base}/execution-attempts")
+        assert history.status_code == 200
+        assert history.json()["count"] == 2
+        assert history.json()["provider_writes_enabled"] is False
     finally:
         await client.aclose()
         await engine.dispose()
