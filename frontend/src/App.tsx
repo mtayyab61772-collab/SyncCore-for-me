@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity, AlertCircle, ArrowLeftRight, Boxes, CheckCircle2, ChevronRight,
-  Command, Database, ExternalLink, FileSearch, Layers3, LoaderCircle, Package,
+  Command, Database, ExternalLink, FileSearch, Layers3, Link2, LoaderCircle, Package,
   RefreshCw, ShieldCheck, ShoppingBag, Store, XCircle, Zap,
 } from "lucide-react";
+import WorkspaceConnections from "./WorkspaceConnections";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 type AnyRecord = Record<string, any>;
-type View = "overview" | "integrations" | "products" | "orders" | "inventory" | "sap" | "mapping" | "semantic" | "history" | "events";
+type View = "overview" | "integrations" | "connections" | "products" | "orders" | "inventory" | "sap" | "mapping" | "semantic" | "history" | "events";
 
 const nav: { id: View; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "integrations", label: "Integrations" },
+  { id: "connections", label: "Workspace connections" },
   { id: "products", label: "Shopify products" },
   { id: "orders", label: "Shopify orders" },
   { id: "inventory", label: "Shopify inventory" },
@@ -632,14 +634,15 @@ export default function App() {
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand-lockup"><div className="brand-mark"><Command size={19} /></div><div className="brand-name">NEXAFAB<span>SYNC<span className="brand-accent">CORE</span></span></div></div>
       <div className="workspace-switch"><div className="workspace-avatar">N</div><div><strong>NEXAFAB Workspace</strong><small>SAP integration environment</small></div></div>
-      <div className="nav-label">WORKSPACE</div><nav className="side-nav">{nav.map((item) => <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => setView(item.id)}><span>{item.id === "overview" ? <Activity size={17} /> : item.id === "integrations" ? <Layers3 size={17} /> : item.id === "products" ? <Package size={17} /> : item.id === "orders" ? <ShoppingBag size={17} /> : item.id === "inventory" ? <Boxes size={17} /> : item.id === "sap" ? <Database size={17} /> : item.id === "mapping" ? <ArrowLeftRight size={17} /> : item.id === "semantic" ? <FileSearch size={17} /> : item.id === "history" ? <FileSearch size={17} /> : <Zap size={17} />}</span><span>{item.label}</span>{item.id === "integrations" && sapStatus?.connected && <i className="nav-live-dot" />}</button>)}</nav>
+      <div className="nav-label">WORKSPACE</div><nav className="side-nav">{nav.map((item) => <button key={item.id} className={view === item.id ? "nav-item active" : "nav-item"} onClick={() => setView(item.id)}><span>{item.id === "overview" ? <Activity size={17} /> : item.id === "integrations" ? <Layers3 size={17} /> : item.id === "connections" ? <Link2 size={17} /> : item.id === "products" ? <Package size={17} /> : item.id === "orders" ? <ShoppingBag size={17} /> : item.id === "inventory" ? <Boxes size={17} /> : item.id === "sap" ? <Database size={17} /> : item.id === "mapping" ? <ArrowLeftRight size={17} /> : item.id === "semantic" ? <FileSearch size={17} /> : item.id === "history" ? <FileSearch size={17} /> : <Zap size={17} />}</span><span>{item.label}</span>{item.id === "integrations" && sapStatus?.connected && <i className="nav-live-dot" />}</button>)}</nav>
       <div className="sidebar-bottom"><div className="environment-card"><div><span className="env-dot" />Development environment</div><small>SAP sandbox · read-only access</small></div><div className="profile-row"><div className="profile-avatar">N</div><div><strong>NEXAFAB</strong><small>Product workspace</small></div></div></div>
     </aside>
     <main className="main-area"><header className="topbar"><div className="topbar-left"><span className="breadcrumb-muted">Workspace</span><ChevronRight size={14} /><span>{title}</span></div><div className="topbar-right"><span className="secure-label"><ShieldCheck size={14} /> Secure workspace</span><button className="icon-button" onClick={() => { void refreshStatus(); void loadShopify(); void loadSapData(); }} aria-label="Refresh all"><RefreshCw size={16} /></button></div></header>
-      <div className="content-area"><div className="page-heading"><div><div className="eyebrow">NEXAFAB SYNCCORE</div><h1>{title}</h1><p>{view === "mapping" ? "Review Shopify product identifiers against SAP sample data without changing either system." : view === "semantic" ? "Discover provider schemas, manage deterministic mappings and review workspace approvals." : view === "sap" ? "Inspect read-only SAP S/4HANA Cloud sandbox records." : view === "events" ? "Monitor durable webhook and event processing without enabling business writes." : "Monitor your connected commerce and enterprise systems."}</p></div><div className="heading-actions"><span className="last-sync">{lastChecked ? `Checked ${lastChecked.toLocaleTimeString()}` : "Awaiting first check"}</span><button className="button button-secondary" onClick={() => void refreshStatus()} disabled={loading}>{loading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh</button></div></div>
+      <div className="content-area"><div className="page-heading"><div><div className="eyebrow">NEXAFAB SYNCCORE</div><h1>{title}</h1><p>{view === "connections" ? "Register workspace-specific provider accounts, manage encrypted credentials, verify access and browse read-only data." : view === "mapping" ? "Review Shopify product identifiers against SAP sample data without changing either system." : view === "semantic" ? "Discover provider schemas, manage deterministic mappings and review workspace approvals." : view === "sap" ? "Inspect read-only SAP S/4HANA Cloud sandbox records." : view === "events" ? "Monitor durable webhook and event processing without enabling business writes." : "Monitor your connected commerce and enterprise systems."}</p></div><div className="heading-actions"><span className="last-sync">{lastChecked ? `Checked ${lastChecked.toLocaleTimeString()}` : "Awaiting first check"}</span><button className="button button-secondary" onClick={() => void refreshStatus()} disabled={loading}>{loading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Refresh</button></div></div>
         {error && <div className="alert alert-error"><AlertCircle size={17} />{error}</div>}
         {view === "overview" && renderOverview()}
         {view === "integrations" && renderIntegrations()}
+        {view === "connections" && <WorkspaceConnections />}
         {view === "products" && renderProducts()}
         {view === "orders" && renderOrders()}
         {view === "inventory" && renderInventory()}
