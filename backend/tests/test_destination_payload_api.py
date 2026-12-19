@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import destination_payloads as payload_api
+from app.api import sync_safety as safety_api
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.core.errors import install_safe_validation_error_handler
 from app.database import get_db_session
@@ -20,6 +21,7 @@ from app.models import (
     WorkspaceMember,
     WorkspaceSyncEvent,
     WorkspaceSyncPayloadPreview,
+    WorkspaceSyncOperation,
     WorkspaceSyncRun,
 )
 from app.services.secret_store import InMemorySecretStore
@@ -32,6 +34,7 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
         await connection.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     secrets = InMemorySecretStore()
+    target_state = {"title": "Payload Example", "duplicate": False}
 
     async with session_factory() as session:
         workspace = Workspace(name="Payload Workspace", slug="payload-workspace")
@@ -111,7 +114,7 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
             "data": {
                 "items": [{
                     "external_id": item_id,
-                    "title": "Payload Example",
+                    "title": "Payload Example" if suffix == "source" else target_state["title"],
                     "vendor": "Example Vendor",
                     "variants": [{
                         "id": suffix + "-variant-001",
@@ -126,10 +129,14 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
     monkeypatch.setattr(payload_api, "get_secret_store", lambda: secrets)
     monkeypatch.setattr(payload_api, "build_workspace_connector", fake_build)
     monkeypatch.setattr(payload_api, "fetch_workspace_data", fake_fetch)
+    monkeypatch.setattr(safety_api, "get_secret_store", lambda: secrets)
+    monkeypatch.setattr(safety_api, "build_workspace_connector", fake_build)
+    monkeypatch.setattr(safety_api, "fetch_workspace_data", fake_fetch)
 
     app = FastAPI()
     install_safe_validation_error_handler(app)
     app.include_router(payload_api.router)
+    app.include_router(safety_api.router)
     app.dependency_overrides[get_db_session] = override_db
     app.dependency_overrides[get_current_identity] = override_identity
 
@@ -208,6 +215,40 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
             )
             assert detail.status_code == 200, detail.text
             assert detail.json()["result"]["items"][0]["target_record_id"] == "target-product-001"
+            assert detail.json()["result"]["items"][0]["source_snapshot_hash"]
+            assert detail.json()["result"]["items"][0]["target_snapshot_hash"]
+            assert detail.json()["result"]["items"][0]["payload_hash"]
+            assert detail.json()["result"]["items"][0]["profile_hash"]
+
+            safety_url = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}/safety-checks"
+            first_check = await client.post(safety_url, json={"limit": 10})
+            assert first_check.status_code == 201, first_check.text
+            assert first_check.json()["summary"]["ready_for_review"] == 1
+            assert first_check.json()["operations"][0]["status"] == "ready_for_review"
+            assert first_check.json()["operations"][0]["execution_enabled"] is False
+
+            replay_check = await client.post(safety_url, json={"limit": 10})
+            assert replay_check.status_code == 201, replay_check.text
+            assert replay_check.json()["summary"]["replay_detected"] == 1
+            assert replay_check.json()["operations"][0]["status"] == "replay_detected"
+            assert replay_check.json()["operations"][0]["seen_count"] == 2
+
+            target_state["title"] = "Externally edited target"
+            changed_check = await client.post(safety_url, json={"limit": 10})
+            assert changed_check.status_code == 201, changed_check.text
+            assert changed_check.json()["summary"]["conflicts"] == 1
+            assert "TARGET_CHANGED_SINCE_PREVIEW" in changed_check.json()["operations"][0]["conflict_codes"]
+
+            conflicts = await client.get(
+                f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}/conflicts"
+            )
+            assert conflicts.status_code == 200
+            assert conflicts.json()["count"] == 1
+
+            target_state["duplicate"] = True
+            duplicate_check = await client.post(safety_url, json={"limit": 10})
+            assert duplicate_check.status_code == 201, duplicate_check.text
+            assert "DUPLICATE_TARGET_SKU" in duplicate_check.json()["operations"][0]["conflict_codes"]
 
         async with session_factory() as session:
             preview_row = await session.get(WorkspaceSyncPayloadPreview, UUID(preview_id))
@@ -220,6 +261,15 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
                 )
             )).all()
             assert len(events) == 1
+            operations = (await session.scalars(
+                select(WorkspaceSyncOperation).where(
+                    WorkspaceSyncOperation.workspace_id == workspace_id
+                )
+            )).all()
+            assert len(operations) == 2
+            assert sorted(operation.status for operation in operations) == ["conflict", "replay_detected"]
+            conflict_operation = next(operation for operation in operations if operation.status == "conflict")
+            assert "DUPLICATE_TARGET_SKU" in conflict_operation.conflict_codes_json
             audits = (await session.scalars(
                 select(DestinationMappingRuleAudit).where(
                     DestinationMappingRuleAudit.workspace_id == workspace_id
