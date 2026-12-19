@@ -496,3 +496,51 @@ class WorkspaceSyncPayloadPreview(Base):
     preview_json: Mapped[dict] = mapped_column("preview", JSON, default=dict)
     created_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkspaceSyncOperation(Base):
+    """Workspace-scoped idempotency ledger for non-executable sync candidates."""
+
+    __tablename__ = "workspace_sync_operations"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "idempotency_key",
+            name="uq_workspace_sync_operation_idempotency",
+        ),
+        Index("ix_workspace_sync_operation_logical", "workspace_id", "logical_operation_key"),
+        Index("ix_workspace_sync_operation_run", "workspace_id", "run_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True
+    )
+    last_seen_run_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True
+    )
+    preview_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_payload_previews.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+    source_connection_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
+    target_connection_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True))
+    source_provider: Mapped[str] = mapped_column(String(60))
+    target_provider: Mapped[str] = mapped_column(String(60))
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    source_record_id: Mapped[str] = mapped_column(String(255), default="")
+    target_record_id: Mapped[str] = mapped_column(String(255), default="")
+    logical_operation_key: Mapped[str] = mapped_column(String(64), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), index=True)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    source_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    target_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    mapping_profile_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(30), default="ready_for_review", index=True)
+    conflict_codes_json: Mapped[list] = mapped_column("conflict_codes", JSON, default=list)
+    seen_count: Mapped[int] = mapped_column(Integer, default=1)
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
