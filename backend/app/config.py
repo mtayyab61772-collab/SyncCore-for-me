@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     shopify_client_id: str | None = None
     shopify_client_secret: str | None = None
     shopify_api_version: str = "2026-10"
+    # Explicit kill switch: no Shopify writes unless an operator enables this setting.
+    shopify_write_enabled: bool = False
 
     # SAP Business Accelerator Hub shared S/4HANA Cloud sandbox.
     sap_sandbox_base_url: str = "https://sandbox.api.sap.com/s4hanacloud"
