@@ -37,6 +37,7 @@ from app.services.destination_payloads import (
     hash_payload_preview,
 )
 from app.services.secret_store import SecretStoreError, get_secret_store
+from app.services.sync_safety import build_mapping_profile_hash, stable_hash
 from app.services.sync_planner import (
     build_product_sync_plan,
     build_workspace_mapping_rules,
@@ -339,19 +340,28 @@ async def create_destination_payload_previews(
         )
         source_records = _rows_from_response(source_response)
         target_records = _rows_from_response(target_response)
+        target_source_rules = await _source_rules(workspace_id, target_connection.provider, session)
         plan = build_product_sync_plan(
             source_provider=source_connection.provider,
             target_provider=target_connection.provider,
             source_records=source_records,
             target_records=target_records,
             source_rules=source_rules,
-            target_rules=await _source_rules(workspace_id, target_connection.provider, session),
+            target_rules=target_source_rules,
             source_sample_complete=_sample_complete(source_connection.provider, source_response),
             target_sample_complete=_sample_complete(target_connection.provider, target_response),
         )
         source_mapped = map_product_records(source_connection.provider, source_records, source_rules)
-        target_source_rules = await _source_rules(workspace_id, target_connection.provider, session)
         target_mapped = map_product_records(target_connection.provider, target_records, target_source_rules)
+        profile_hash = build_mapping_profile_hash(
+            source_provider=source_connection.provider,
+            target_provider=target_connection.provider,
+            contract_id=DESTINATION_CONTRACTS[target_connection.provider]["contract_id"],
+            contract_version=DESTINATION_CONTRACTS[target_connection.provider]["version"],
+            source_rules=source_rules,
+            target_rules=target_source_rules,
+            destination_rules=target_rules,
+        )
     except HTTPException:
         raise
     except (WorkspaceConnectorError, ShopifyAPIError, SAPAPIError, SecretStoreError) as exc:
@@ -360,6 +370,7 @@ async def create_destination_payload_previews(
         raise HTTPException(status_code=500, detail="Payload preview could not be generated.") from None
 
     candidate_items = []
+    review_items = []
     ready_count = 0
     skipped_count = 0
     for index, plan_item in enumerate(plan["items"]):
@@ -381,6 +392,15 @@ async def create_destination_payload_previews(
         )
         if not eligible:
             skipped_count += 1
+            review_items.append({
+                "source_record_id": plan_item["source_record_id"],
+                "target_record_id": plan_item["target_record_id"],
+                "identity_status": plan_item["identity_status"],
+                "candidate_status": "review_required",
+                "source_mapping_status": source_result.status,
+                "target_mapping_status": target_result.status if target_result is not None else None,
+                "issue_codes": plan_item["issue_codes"],
+            })
             continue
         canonical = source_result.canonical.model_dump(mode="python")
         try:
@@ -394,11 +414,18 @@ async def create_destination_payload_previews(
             continue
         if payload_preview["status"] == "ready_for_review":
             ready_count += 1
+        if target_result.canonical is None:
+            skipped_count += 1
+            continue
         candidate_items.append({
             "source_record_id": plan_item["source_record_id"],
             "target_record_id": plan_item["target_record_id"],
             "identity_status": plan_item["identity_status"],
             "action_candidate": "update_candidate",
+            "source_snapshot_hash": stable_hash(source_result.canonical.model_dump(mode="json")),
+            "target_snapshot_hash": stable_hash(target_result.canonical.model_dump(mode="json")),
+            "payload_hash": stable_hash(payload_preview.get("payload") or {}),
+            "profile_hash": profile_hash,
             "payload_preview": payload_preview,
         })
 
@@ -408,6 +435,9 @@ async def create_destination_payload_previews(
         "workspace_id": str(workspace_id),
         "target_provider": target_connection.provider,
         "contract_id": DESTINATION_CONTRACTS[target_connection.provider]["contract_id"],
+        "profile_hash": profile_hash,
+        "source_connection_id": str(source_connection.id),
+        "target_connection_id": str(target_connection.id),
         "mode": "payload_preview_only",
         "status": status,
         "source_records_read": len(source_records),
@@ -416,6 +446,7 @@ async def create_destination_payload_previews(
         "ready_count": ready_count,
         "skipped_count": skipped_count,
         "items": candidate_items,
+        "review_items": review_items,
         "writes_performed": 0,
         "execution_enabled": False,
         "notice": (
