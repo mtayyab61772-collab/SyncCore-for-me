@@ -432,6 +432,79 @@ class ShopifyConnector:
             "end_cursor": page_info.get("endCursor"),
         }
 
+    async def get_product_for_update(self, product_id: str) -> dict[str, Any]:
+        """Read the current product fields used by the guarded write adapter."""
+        query = """
+        query SyncCoreProductWritePreflight($id: ID!) {
+          node(id: $id) {
+            ... on Product {
+              id
+              title
+              vendor
+              descriptionHtml
+              updatedAt
+            }
+          }
+        }
+        """
+        data = await self.graphql(query, {"id": product_id})
+        product = data.get("node")
+        if not isinstance(product, dict) or product.get("id") != product_id:
+            raise ShopifyAPIError("Shopify product identity could not be verified.")
+        return product
+
+    async def update_product_fields(
+        self, product_id: str, fields: dict[str, str]
+    ) -> dict[str, Any]:
+        """Update only approved product-level fields through productUpdate.
+
+        Variant SKU/price and inventory are intentionally excluded from this
+        adapter and require separate, independently reviewed capabilities.
+        """
+        if not isinstance(product_id, str) or not re.fullmatch(
+            r"gid://shopify/Product/[0-9]+", product_id
+        ):
+            raise ShopifyAPIError("A valid Shopify Product GID is required.")
+        if not isinstance(fields, dict) or not fields:
+            raise ShopifyAPIError("At least one supported product field is required.")
+        allowed = {"title", "vendor", "descriptionHtml"}
+        if set(fields) - allowed:
+            raise ShopifyAPIError("The Shopify product write contains unsupported fields.")
+        if any(not isinstance(value, str) or not value.strip() for value in fields.values()):
+            raise ShopifyAPIError("Shopify product fields must contain non-empty text values.")
+
+        mutation = """
+        mutation SyncCoreProductUpdate($identifier: ProductUpdateIdentifiers!, $product: ProductUpdateInput!) {
+          productUpdate(identifier: $identifier, product: $product) {
+            product { id title vendor descriptionHtml updatedAt }
+            userErrors { field message }
+          }
+        }
+        """
+        data = await self.graphql(mutation, {
+            "identifier": {"id": product_id},
+            "product": fields,
+        })
+        result = data.get("productUpdate") or {}
+        user_errors = result.get("userErrors") or []
+        if user_errors:
+            # Avoid echoing arbitrary provider response content into logs/API errors.
+            fields_with_errors = [
+                ".".join(item.get("field") or [])[:120]
+                for item in user_errors[:5] if isinstance(item, dict)
+            ]
+            detail = ", ".join(item for item in fields_with_errors if item) or "provider validation"
+            raise ShopifyAPIError(f"Shopify rejected the product update ({detail}).")
+        product = result.get("product")
+        if not isinstance(product, dict) or product.get("id") != product_id:
+            raise ShopifyAPIError("Shopify did not confirm the updated product identity.")
+        return {
+            "id": product.get("id"), "title": product.get("title"),
+            "vendor": product.get("vendor"),
+            "description_html": product.get("descriptionHtml"),
+            "updated_at": product.get("updatedAt"),
+        }
+
     def clear_token_cache(self) -> None:
         self._access_token = None
         self._token_expires_at = 0.0
