@@ -121,3 +121,14 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - All supported operations in this milestone are read-only. `sync_enabled` remains false, and no business-system writes were enabled or performed.
 
 [executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
+
+## Implemented on 19 December 2026 — Phase 4.3 workspace connector management dashboard
+
+- Added a dedicated Workspace connections page to the existing React + TypeScript dashboard.
+- Added authorized workspace selection using the existing externally issued JWT authentication model.
+- Added Shopify and SAP connection registration. Shopify store domains are constrained to bare `*.myshopify.com` hosts; SAP remains pinned to the shared public read-only sandbox.
+- Added owner/admin UI controls for encrypted credential storage and rotation, credential revocation, and explicit read-only provider verification.
+- Added a workspace data explorer for Shopify products/orders/inventory and SAP products/business-partners/sales-orders/material-stock. Each UI request is bounded to 25 records.
+- Access tokens and provider credential inputs remain in page memory only; the UI does not save them to browser storage. Provider credential form fields clear after successful submission.
+- The UI does not expose auto-sync or provider write actions. Connection `sync_enabled` remains disabled.
+- Frontend TypeScript compilation and Vite production build passed. Authenticated live provider interaction was not performed because no live user JWT or new customer credentials were supplied for this milestone.
