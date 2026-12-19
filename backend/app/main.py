@@ -23,6 +23,7 @@ from app.api.semantic_mapping import router as semantic_mapping_router
 from app.api.sync_orchestration import router as sync_orchestration_router
 from app.api.destination_payloads import router as destination_payloads_router
 from app.api.sync_safety import router as sync_safety_router
+from app.api.sync_authorizations import router as sync_authorizations_router
 
 settings = get_settings()
 shopify = ShopifyConnector(settings)
@@ -68,6 +69,7 @@ app.include_router(semantic_mapping_router)
 app.include_router(sync_orchestration_router)
 app.include_router(destination_payloads_router)
 app.include_router(sync_safety_router)
+app.include_router(sync_authorizations_router)
 
 app.add_middleware(
     CORSMiddleware,
