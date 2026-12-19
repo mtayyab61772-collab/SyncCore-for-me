@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any, Iterable
 
-from app.semantic_mapping.engine import MappingResult, SemanticMappingEngine
+from app.semantic_mapping.engine import MappingIssue, MappingResult, SemanticMappingEngine
 from app.semantic_mapping.rules import MappingRule, get_default_product_rules
 
 
@@ -28,7 +28,7 @@ def build_workspace_mapping_rules(
     rows = list(persisted_rules)
     if not rows:
         return list(get_default_product_rules(provider))
-    return [
+    mapped_rules = [
         MappingRule(
             rule_id=str(row.id),
             provider=row.provider,
@@ -44,6 +44,17 @@ def build_workspace_mapping_rules(
         )
         for row in rows
     ]
+    # Persisted profiles created before the single-variant SKU projection may
+    # not contain this curated connector DTO rule. Add it only when the workspace
+    # has not explicitly created a product.sku rule of its own.
+    if provider.strip().lower() == "shopify" and not any(
+        rule.concept_id == "product.sku" for rule in mapped_rules
+    ):
+        mapped_rules.extend(
+            rule for rule in get_default_product_rules(provider)
+            if rule.rule_id == "shopify-connector-single-variant-sku-v1"
+        )
+    return mapped_rules
 
 
 def _record_id(record: dict[str, Any]) -> str | None:
@@ -54,21 +65,49 @@ def _record_id(record: dict[str, Any]) -> str | None:
     return None
 
 
-def _mapped_records(
+def _prepare_product_record(provider: str, record: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Project only unambiguous source fields into the current Product v1 model."""
+    prepared = dict(record)
+    multi_variant = False
+    if provider.strip().lower() == "shopify":
+        variants = record.get("variants") or []
+        if isinstance(variants, list) and len(variants) == 1 and isinstance(variants[0], dict):
+            # Product v1 holds one SKU. Never collapse a multi-variant product to
+            # the first variant because that would lose product identity.
+            prepared["sku"] = variants[0].get("sku")
+            prepared["SKU"] = variants[0].get("sku")
+        elif isinstance(variants, list) and len(variants) > 1:
+            multi_variant = True
+            prepared.pop("sku", None)
+            prepared.pop("SKU", None)
+    return prepared, multi_variant
+
+
+def map_product_records(
     provider: str,
     records: list[dict[str, Any]],
     rules: list[MappingRule],
 ) -> list[tuple[dict[str, Any], MappingResult, str | None]]:
+    """Map provider DTOs into canonical Product v1 with safe Shopify projection."""
     engine = SemanticMappingEngine()
     mapped: list[tuple[dict[str, Any], MappingResult, str | None]] = []
     for record in records:
+        prepared, multi_variant = _prepare_product_record(provider, record)
         identifier = _record_id(record)
         result = engine.map_record(
             provider=provider,
-            source_record=record,
+            source_record=prepared,
             source_record_id=identifier,
             rules=rules,
         )
+        if multi_variant:
+            result.issues.append(MappingIssue(
+                code="MULTI_VARIANT_PRODUCT_NOT_SUPPORTED_IN_PRODUCT_V1",
+                severity="warning",
+                source_path="variants",
+                message="Product v1 represents one SKU. This multi-variant Shopify product requires a variant-aware canonical contract.",
+            ))
+            result.status = "needs_review"
         sku = None
         if result.status != "invalid" and result.canonical is not None:
             sku_value = result.canonical.product.sku
@@ -97,8 +136,8 @@ def build_product_sync_plan(
     target_sample_complete: bool,
 ) -> dict[str, Any]:
     """Map both samples to canonical Product v1 and match only exact SKUs."""
-    source_mapped = _mapped_records(source_provider, source_records, source_rules)
-    target_mapped = _mapped_records(target_provider, target_records, target_rules)
+    source_mapped = map_product_records(source_provider, source_records, source_rules)
+    target_mapped = map_product_records(target_provider, target_records, target_rules)
 
     source_sku_counts = Counter(sku for _, result, sku in source_mapped if result.status != "invalid" and sku)
     target_sku_counts = Counter(sku for _, result, sku in target_mapped if result.status != "invalid" and sku)
