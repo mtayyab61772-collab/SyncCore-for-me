@@ -544,3 +544,84 @@ class WorkspaceSyncOperation(Base):
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+
+class WorkspaceSyncExecutionAuthorization(Base):
+    """Two-person approval record bound to an immutable sync operation snapshot."""
+
+    __tablename__ = "workspace_sync_execution_authorizations"
+    __table_args__ = (
+        Index(
+            "ix_sync_execution_auth_operation_status",
+            "workspace_id", "operation_id", "status",
+        ),
+        Index(
+            "ix_sync_execution_auth_run_created",
+            "workspace_id", "run_id", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    operation_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_operations.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True
+    )
+    target_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="RESTRICT"), index=True
+    )
+    logical_operation_key: Mapped[str] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(64))
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    source_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    target_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    mapping_profile_hash: Mapped[str] = mapped_column(String(64))
+    approval_policy_version: Mapped[str] = mapped_column(String(40), default="two-person-approval-v1")
+    status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
+    requested_by: Mapped[str] = mapped_column(String(255))
+    request_reason: Mapped[str] = mapped_column(String(1000))
+    decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class WorkspaceSyncExecutionAuthorizationAudit(Base):
+    """Append-only audit events for execution approval and revocation decisions."""
+
+    __tablename__ = "workspace_sync_execution_authorization_audit"
+    __table_args__ = (
+        Index(
+            "ix_sync_execution_auth_audit_workspace_created",
+            "workspace_id", "created_at",
+        ),
+        Index(
+            "ix_sync_execution_auth_audit_authorization_created",
+            "authorization_id", "created_at",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    authorization_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspace_sync_execution_authorizations.id", ondelete="CASCADE"),
+        index=True,
+    )
+    action: Mapped[str] = mapped_column(String(30))
+    actor_id: Mapped[str] = mapped_column(String(255))
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
