@@ -411,3 +411,88 @@ class WorkspaceSyncEvent(Base):
     target_record_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     details_json: Mapped[dict] = mapped_column("details", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+class DestinationMappingRule(Base):
+    """Explicit workspace-approved canonical-to-destination field mapping."""
+
+    __tablename__ = "destination_mapping_rules"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "provider", "entity_type", "target_path", "version",
+            name="uq_destination_rule_workspace_target_version",
+        ),
+        Index("ix_destination_rule_workspace_provider", "workspace_id", "provider", "entity_type"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    canonical_path: Mapped[str] = mapped_column(String(255))
+    target_path: Mapped[str] = mapped_column(String(255))
+    transforms_json: Mapped[list] = mapped_column("transforms", JSON, default=list)
+    value_map_json: Mapped[dict | None] = mapped_column("value_map", JSON, nullable=True)
+    approved: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    approval_status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    description: Mapped[str] = mapped_column(String(1000), default="")
+    created_by: Mapped[str] = mapped_column(String(255))
+    approved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class DestinationMappingRuleAudit(Base):
+    """Append-only audit trail for destination mapping rule approvals."""
+
+    __tablename__ = "destination_mapping_rule_audit"
+    __table_args__ = (
+        Index("ix_destination_rule_audit_rule_created", "mapping_rule_id", "created_at"),
+        Index("ix_destination_rule_audit_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    mapping_rule_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("destination_mapping_rules.id", ondelete="CASCADE"), index=True
+    )
+    action: Mapped[str] = mapped_column(String(30))
+    previous_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    new_approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str] = mapped_column(String(1000), default="")
+    actor_id: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkspaceSyncPayloadPreview(Base):
+    """Workspace-scoped destination payload staging preview; never executable."""
+
+    __tablename__ = "workspace_sync_payload_previews"
+    __table_args__ = (
+        Index("ix_payload_preview_run_created", "run_id", "created_at"),
+        Index("ix_payload_preview_workspace_provider", "workspace_id", "target_provider", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True
+    )
+    target_provider: Mapped[str] = mapped_column(String(60), index=True)
+    contract_id: Mapped[str] = mapped_column(String(100))
+    preview_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    candidate_count: Mapped[int] = mapped_column(Integer, default=0)
+    ready_count: Mapped[int] = mapped_column(Integer, default=0)
+    preview_json: Mapped[dict] = mapped_column("preview", JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
