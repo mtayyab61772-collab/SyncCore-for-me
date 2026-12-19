@@ -1,11 +1,10 @@
-[Reading 188 lines from start (total: 188 lines, 0 remaining)]
-
 """Authenticated workspace and integration-connection management APIs."""
 import re
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +14,15 @@ from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.core.connector_registry import get_connector_registry
 from app.database import get_db_session
 from app.models import IntegrationConnection, IntegrationCredentialAudit, Workspace, WorkspaceMember
+from app.connectors.sap_s4hana import SAPAPIError
+from app.connectors.shopify import ShopifyAPIError
+from app.services.credential_resolver import resolve_connection_credentials
+from app.services.workspace_connectors import (
+    WorkspaceConnectorError,
+    build_workspace_connector,
+    fetch_workspace_data,
+    verify_workspace_connector,
+)
 from app.services.secret_store import SecretStore, SecretStoreError, get_secret_store
 
 router = APIRouter(prefix="/api/v1", tags=["workspaces"])
@@ -359,3 +367,125 @@ async def revoke_connection_credentials(
         "cleanup_pending": not secret_deleted,
         "message": "Stored credentials were revoked and synchronization remains disabled.",
     }
+
+
+@router.post("/workspaces/{workspace_id}/connections/{connection_id}/verify")
+async def verify_workspace_connection(
+    workspace_id: UUID,
+    connection_id: UUID,
+    identity: AuthenticatedIdentity = Depends(get_current_identity),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Verify this connection with its own workspace-scoped credentials.
+
+    Verification is limited to provider identity/read-only calls. It never
+    enables synchronization or performs a business-record write.
+    """
+    member = await _membership(workspace_id, identity, session)
+    _require_connection_admin(member)
+    connection = await session.scalar(select(IntegrationConnection).where(
+        IntegrationConnection.id == connection_id,
+        IntegrationConnection.workspace_id == workspace_id,
+    ))
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Integration connection not found.")
+
+    credentials = await resolve_connection_credentials(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+        identity=identity,
+        session=session,
+        secret_store=_configured_secret_store(),
+    )
+    try:
+        connector = build_workspace_connector(connection, credentials)
+    except WorkspaceConnectorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    try:
+        result = await verify_workspace_connector(connection.provider, connector)
+    except (ShopifyAPIError, SAPAPIError) as exc:
+        result = {
+            "connected": False,
+            "account_name": None,
+            "account_id": None,
+            "granted_scopes": [],
+            "message": str(exc),
+        }
+
+    verified = bool(result.get("connected"))
+    connection.status = "connected" if verified else "connection_failed"
+    connection.last_verified_at = datetime.now(timezone.utc) if verified else None
+    connection.granted_scopes_json = list(result.get("granted_scopes") or [])
+    connection.sync_enabled = False
+    session.add(IntegrationCredentialAudit(
+        workspace_id=workspace_id,
+        connection_id=connection.id,
+        provider=connection.provider,
+        action="verified" if verified else "verification_failed",
+        actor_id=identity.subject,
+    ))
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise HTTPException(status_code=500, detail="Connection verification result could not be saved.") from None
+
+    return {
+        "connection_id": str(connection.id),
+        "provider": connection.provider,
+        "connected": verified,
+        "status": connection.status,
+        "account_name": result.get("account_name"),
+        "account_id": result.get("account_id"),
+        "granted_scopes": connection.granted_scopes_json,
+        "last_verified_at": connection.last_verified_at,
+        "sync_enabled": False,
+        "read_only": True,
+        "message": result.get("message") or (
+            "Connection verified." if verified else "Provider verification failed."
+        ),
+    }
+
+
+@router.get("/workspaces/{workspace_id}/connections/{connection_id}/data/{entity_type}")
+async def read_workspace_connection_data(
+    workspace_id: UUID,
+    connection_id: UUID,
+    entity_type: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=500),
+    identity: AuthenticatedIdentity = Depends(get_current_identity),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Read a bounded data page through the selected workspace connection."""
+    await _membership(workspace_id, identity, session)
+    connection = await session.scalar(select(IntegrationConnection).where(
+        IntegrationConnection.id == connection_id,
+        IntegrationConnection.workspace_id == workspace_id,
+    ))
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Integration connection not found.")
+    if connection.status != "connected":
+        raise HTTPException(status_code=409, detail="Verify this connection successfully before reading provider data.")
+    if cursor and (connection.provider != "shopify" or entity_type != "products"):
+        raise HTTPException(status_code=422, detail="Cursor pagination is currently supported only for Shopify products.")
+
+    credentials = await resolve_connection_credentials(
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+        identity=identity,
+        session=session,
+        secret_store=_configured_secret_store(),
+    )
+    try:
+        connector = build_workspace_connector(connection, credentials)
+        return await fetch_workspace_data(
+            connection.provider, connector, entity_type, limit=limit, cursor=cursor
+        )
+    except WorkspaceConnectorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (ShopifyAPIError, SAPAPIError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
