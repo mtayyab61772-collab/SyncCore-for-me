@@ -143,3 +143,13 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Run/event persistence stores audit metadata and issue codes, not credentials or raw provider payloads.
 - No automatic synchronization, provider writes, or changes to `sync_enabled` were introduced.
 - Full backend regression suite: 96 passed, 1 skipped. Live provider plan execution was not run because no customer credentials were supplied for this milestone.
+
+## Implemented on 19 December 2026 — Phase 5.2 canonical transformation and destination payload preview
+
+- Added workspace-scoped destination mapping profiles, approval audit records and hashed payload-preview persistence using additive Alembic revision `20261219_0005`.
+- Added a deterministic payload builder with canonical-path and destination-field allow-lists, explicit transformations, value maps, type checks, duplicate target-path checks and required-field validation.
+- Added owner/admin APIs to create and approve destination rules, and workspace APIs to create/read payload previews for existing sync plans.
+- Payload previews are SyncCore staging contracts, not provider API request bodies. Shopify and SAP schemas still need provider-specific write-contract verification before any executable adapter exists.
+- Shopify's current Product v1 projection uses a SKU only when a record has exactly one variant; multi-variant products are sent to review, never collapsed to their first variant.
+- Preview generation only creates update candidates for exact, ready canonical SKU matches. No write connector is invoked, and `sync_enabled` remains unchanged/disabled.
+- Full backend suite: 102 passed, 1 skipped. No live provider write was attempted.
