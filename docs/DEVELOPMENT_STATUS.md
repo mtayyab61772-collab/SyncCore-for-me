@@ -171,3 +171,10 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added five-minute safety-check freshness, 15-minute request expiry, 10-minute approval expiry, fingerprint revalidation at decision time, stale request blocking and owner/admin revocation.
 - Added append-only request/decision/stale/expiry/revocation audit events and workspace APIs to inspect approval records.
 - Added additive Alembic revision 20261219_0007. The approval state is an internal prerequisite only; provider writes remain unauthorized and execution stays disabled.
+
+## Implemented on 19 December 2026 — Phase 5.5 controlled execution foundation
+
+- Added workspace-scoped execution-attempt ledger, deterministic attempt keys, replay handling, owner/admin access, and attempt history API.
+- Added preflight checks for two-person approval, approval expiry, safety freshness, exact identity, connection state, preview status, and approved fingerprints.
+- Internal dry-run records preflight only and performs no provider request. Live execution attempts are recorded as blocked (PROVIDER_WRITE_ADAPTER_DISABLED).
+- Added migration 20261219_0008. Provider write adapters remain disabled; Shopify/SAP writes were not attempted.
