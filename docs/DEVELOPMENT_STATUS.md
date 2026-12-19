@@ -132,3 +132,14 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Access tokens and provider credential inputs remain in page memory only; the UI does not save them to browser storage. Provider credential form fields clear after successful submission.
 - The UI does not expose auto-sync or provider write actions. Connection `sync_enabled` remains disabled.
 - Frontend TypeScript compilation and Vite production build passed. Authenticated live provider interaction was not performed because no live user JWT or new customer credentials were supplied for this milestone.
+
+## Implemented on 19 December 2026 — Phase 5.1 workspace sync orchestration foundation
+
+- Added workspace-scoped `WorkspaceSyncRun` and `WorkspaceSyncEvent` persistence, with additive Alembic revision `20261219_0004`.
+- Added a deterministic product planner that maps source and target records through the existing semantic mapping engine and only recognizes exact canonical SKU identity. It never falls back to product names or provider-specific IDs.
+- Added authenticated workspace routes to create preview-only plans and list/read workspace-scoped run history.
+- Planner reads source and target through their own verified workspace connections and encrypted credential references. Both provider calls are read-only.
+- Partial samples, missing or duplicate SKUs, and mapping warnings are surfaced as review conditions. A match is only a human-review candidate.
+- Run/event persistence stores audit metadata and issue codes, not credentials or raw provider payloads.
+- No automatic synchronization, provider writes, or changes to `sync_enabled` were introduced.
+- Full backend regression suite: 96 passed, 1 skipped. Live provider plan execution was not run because no customer credentials were supplied for this milestone.
