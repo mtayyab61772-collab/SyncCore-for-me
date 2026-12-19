@@ -20,6 +20,7 @@ from app.connectors.zoho_inventory import ZohoInventoryAPIError, ZohoInventoryCo
 from app.core.connector_registry import get_connector_registry
 from app.api.workspaces import router as workspace_router
 from app.api.semantic_mapping import router as semantic_mapping_router
+from app.api.sync_orchestration import router as sync_orchestration_router
 
 settings = get_settings()
 shopify = ShopifyConnector(settings)
@@ -62,6 +63,7 @@ app.include_router(event_processing_router)
 app.include_router(shopify_event_router)
 app.include_router(workspace_router)
 app.include_router(semantic_mapping_router)
+app.include_router(sync_orchestration_router)
 
 app.add_middleware(
     CORSMiddleware,
