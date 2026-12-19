@@ -185,3 +185,12 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added a strict product-level field allowlist (title, vendor, descriptionHtml), write_products scope verification, pre-write updatedAt comparison, and returned product identity validation.
 - Added SHOPIFY_WRITE_ENABLED default-off kill switch and adapter-level tests. Variant SKU/price and inventory writes are excluded.
 - Adapter is not wired into the Phase 5.5 execution endpoint; live execution remains blocked. No real Shopify API write was attempted.
+
+ 
+## Implemented on 19 December 2026 — Phase 5.7 Shopify execution reconciliation
+
+- Extended the guarded Shopify product adapter to perform a fresh read after a successful mutation and compare the exact approved product-level fields.
+- A matching read-back is marked succeeded/verified. A failed read-back or value mismatch is returned as reconciliation_required with a safe reason code and mismatched field names.
+- Added tests for successful read-back and post-write mismatch handling.
+- Focused Shopify adapter and connector tests: 11 passed. Full backend suite: 125 passed, 1 skipped.
+- The adapter remains separate from the Phase 5.5 execution-attempt API. Live execution remains blocked, SHOPIFY_WRITE_ENABLED defaults false, and no real Shopify write was attempted.
