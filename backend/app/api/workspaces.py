@@ -404,7 +404,7 @@ async def verify_workspace_connection(
 
     try:
         result = await verify_workspace_connector(connection.provider, connector)
-    except (ShopifyAPIError, SAPAPIError) as exc:
+    except (ShopifyAPIError, SAPAPIError, WorkspaceConnectorError) as exc:
         result = {
             "connected": False,
             "account_name": None,
