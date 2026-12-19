@@ -153,3 +153,12 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Shopify's current Product v1 projection uses a SKU only when a record has exactly one variant; multi-variant products are sent to review, never collapsed to their first variant.
 - Preview generation only creates update candidates for exact, ready canonical SKU matches. No write connector is invoked, and `sync_enabled` remains unchanged/disabled.
 - Full backend suite: 102 passed, 1 skipped. No live provider write was attempted.
+
+
+## Implemented on 19 December 2026 — Phase 5.3 conflict detection and idempotency foundation
+
+- Added source/target canonical snapshot hashes, destination payload hashes and mapping-profile fingerprints to new Phase 5.2 candidate previews.
+- Added workspace-scoped sync operation ledger and additive migration 20261219_0006, with a unique workspace/idempotency-key constraint, logical operation keys, content-specific idempotency keys, replay count and conflict codes.
+- Added fresh read-only safety checks and workspace APIs for operations/conflicts. The checks detect changed/missing source or target records, duplicate SKU identities, incomplete samples, changed payloads and changed mapping profiles.
+- Unchanged repeats are recorded as replay_detected; changed content for the same logical record pair is blocked as a conflict. Historical previews without fingerprints fail closed.
+- No provider write API is called, no jobs are dispatched, and connection sync_enabled flags are not modified. A ready_for_review status is not write authorization.
