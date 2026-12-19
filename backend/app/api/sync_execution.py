@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthenticatedIdentity, get_current_identity
@@ -166,7 +167,19 @@ async def create_execution_attempt(
         details_json={"attempt_key": attempt_key, "reason_code": result["reason_code"],
                       "provider_call_performed": False, "writes_performed": 0},
     ))
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # A concurrent identical request may win the unique attempt-key race.
+        await session.rollback()
+        existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
+            WorkspaceSyncExecutionAttempt.workspace_id == workspace_id,
+            WorkspaceSyncExecutionAttempt.attempt_key == attempt_key,
+        ))
+        if existing is not None:
+            return {"attempt": _attempt_view(existing), "replayed": True,
+                    "message": "The same execution attempt was already recorded; no new attempt was created."}
+        raise HTTPException(status_code=409, detail="The execution attempt could not be recorded because of a concurrent state change.") from None
     await session.refresh(attempt)
     return {"attempt": _attempt_view(attempt), "replayed": False,
             "message": result["message"]}
