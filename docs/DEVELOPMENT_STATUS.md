@@ -162,3 +162,12 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added fresh read-only safety checks and workspace APIs for operations/conflicts. The checks detect changed/missing source or target records, duplicate SKU identities, incomplete samples, changed payloads and changed mapping profiles.
 - Unchanged repeats are recorded as replay_detected; changed content for the same logical record pair is blocked as a conflict. Historical previews without fingerprints fail closed.
 - No provider write API is called, no jobs are dispatched, and connection sync_enabled flags are not modified. A ready_for_review status is not write authorization.
+
+
+## Implemented on 19 December 2026 — Phase 5.4 execution approval gate
+
+- Added workspace execution authorization requests bound to operation identity, idempotency key, payload hash, source/target snapshots, mapping-profile hash and target connection.
+- Added two-person separation of duties: any active workspace member may request approval; only a different active owner/admin may approve or reject.
+- Added five-minute safety-check freshness, 15-minute request expiry, 10-minute approval expiry, fingerprint revalidation at decision time, stale request blocking and owner/admin revocation.
+- Added append-only request/decision/stale/expiry/revocation audit events and workspace APIs to inspect approval records.
+- Added additive Alembic revision 20261219_0007. The approval state is an internal prerequisite only; provider writes remain unauthorized and execution stays disabled.
