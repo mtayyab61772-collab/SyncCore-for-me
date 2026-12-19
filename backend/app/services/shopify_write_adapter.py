@@ -68,12 +68,40 @@ class ShopifyProductWriteAdapter:
             raise
         if updated.get("id") != product_id:
             raise ShopifyWriteBlocked("Shopify did not confirm the expected product identity.")
+        # A successful mutation response is not sufficient evidence of persisted
+        # state. Read the product back and compare only the fields this attempt changed.
+        try:
+            observed = await self.connector.get_product_for_update(product_id)
+        except ShopifyAPIError:
+            return {
+                "provider": "shopify", "entity_type": "product",
+                "status": "reconciliation_required",
+                "reason_code": "POST_WRITE_READBACK_FAILED",
+                "product_id": product_id, "updated_at": updated.get("updated_at"),
+                "updated_fields": sorted(fields), "mismatched_fields": [],
+                "provider_write_performed": True,
+                "message": "Shopify accepted the update, but SyncCore could not verify the persisted product state.",
+            }
+
+        mismatched = sorted(
+            key for key, expected in fields.items()
+            if observed.get(key) != expected
+        )
+        if mismatched:
+            return {
+                "provider": "shopify", "entity_type": "product",
+                "status": "reconciliation_required",
+                "reason_code": "POST_WRITE_VALUE_MISMATCH",
+                "product_id": product_id, "updated_at": observed.get("updatedAt"),
+                "updated_fields": sorted(fields), "mismatched_fields": mismatched,
+                "provider_write_performed": True,
+                "message": "Shopify returned an update response, but read-back values do not match the approved payload.",
+            }
         return {
-            "provider": "shopify",
-            "entity_type": "product",
-            "status": "succeeded",
-            "product_id": product_id,
-            "updated_at": updated.get("updated_at"),
-            "updated_fields": sorted(fields),
+            "provider": "shopify", "entity_type": "product",
+            "status": "succeeded", "product_id": product_id,
+            "updated_at": observed.get("updatedAt") or updated.get("updated_at"),
+            "updated_fields": sorted(fields), "mismatched_fields": [],
             "provider_write_performed": True,
+            "reconciliation_status": "verified",
         }
