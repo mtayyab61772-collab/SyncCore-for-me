@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import workspaces as workspace_api
 from app.core.auth import AuthenticatedIdentity, get_current_identity
+from app.core.errors import install_safe_validation_error_handler
 from app.models import (
     Base,
     IntegrationConnection,
@@ -107,6 +108,7 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
         return identity_state["identity"]
 
     app = FastAPI()
+    install_safe_validation_error_handler(app)
     app.include_router(workspace_api.router)
     app.dependency_overrides[workspace_api.get_db_session] = override_db
     app.dependency_overrides[get_current_identity] = override_identity
