@@ -345,3 +345,69 @@ class IntegrationCredentialAudit(Base):
     action: Mapped[str] = mapped_column(String(30))
     actor_id: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+class WorkspaceSyncRun(Base):
+    """Workspace-scoped orchestration plan and synchronization run ledger.
+
+    Phase 5 initially persists preview-only plans. The model deliberately
+    separates workspace runs from legacy global SyncRun history.
+    """
+
+    __tablename__ = "workspace_sync_runs"
+    __table_args__ = (
+        Index("ix_workspace_sync_run_status_created", "workspace_id", "status", "created_at"),
+        Index("ix_workspace_sync_run_connections", "source_connection_id", "target_connection_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    source_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="RESTRICT"), index=True
+    )
+    target_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="RESTRICT"), index=True
+    )
+    source_provider: Mapped[str] = mapped_column(String(60), index=True)
+    target_provider: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    mode: Mapped[str] = mapped_column(String(24), default="preview_only")
+    status: Mapped[str] = mapped_column(String(30), default="planning", index=True)
+    policy_version: Mapped[str] = mapped_column(String(40), default="product-sync-plan-v1")
+    correlation_id: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    requested_by: Mapped[str] = mapped_column(String(255))
+    source_records: Mapped[int] = mapped_column(Integer, default=0)
+    target_records: Mapped[int] = mapped_column(Integer, default=0)
+    source_ready_records: Mapped[int] = mapped_column(Integer, default=0)
+    target_ready_records: Mapped[int] = mapped_column(Integer, default=0)
+    exact_sku_matches: Mapped[int] = mapped_column(Integer, default=0)
+    records_needing_review: Mapped[int] = mapped_column(Integer, default=0)
+    summary_json: Mapped[dict] = mapped_column("summary", JSON, default=dict)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkspaceSyncEvent(Base):
+    """Tenant-scoped metadata audit event emitted by the sync orchestrator."""
+
+    __tablename__ = "workspace_sync_events"
+    __table_args__ = (
+        Index("ix_workspace_sync_event_run_created", "run_id", "created_at"),
+        Index("ix_workspace_sync_event_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="CASCADE"), index=True
+    )
+    severity: Mapped[str] = mapped_column(String(20), default="info")
+    event_code: Mapped[str] = mapped_column(String(80), index=True)
+    message: Mapped[str] = mapped_column(String(500))
+    source_record_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    target_record_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    details_json: Mapped[dict] = mapped_column("details", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
