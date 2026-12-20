@@ -55,3 +55,14 @@ def test_attempt_key_changes_when_operator_enables_shopify_adapter():
     disabled = stable_attempt_key(**base, adapter_enabled=False)
     enabled = stable_attempt_key(**base, adapter_enabled=True)
     assert disabled != enabled
+
+
+def test_new_approval_can_create_distinct_retry_generation():
+    base = dict(
+        workspace_id="workspace-1", operation_id="operation-1",
+        authorization_id="approval-1", idempotency_key="a" * 64,
+        mode="execute", adapter_enabled=True,
+    )
+    first = stable_attempt_key(**base)
+    safe_retry = stable_attempt_key(**base, retry_generation="approval-2")
+    assert first != safe_retry
