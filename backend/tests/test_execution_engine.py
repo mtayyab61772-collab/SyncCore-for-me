@@ -34,3 +34,24 @@ def test_live_execution_fails_closed_without_verified_write_adapter():
     assert result["reason_code"] == "PROVIDER_WRITE_ADAPTER_DISABLED"
     assert result["provider_call_performed"] is False
     assert result["writes_performed"] == 0
+
+
+def test_attempt_key_does_not_change_when_approval_is_renewed():
+    base = dict(
+        workspace_id="workspace-1", operation_id="operation-1",
+        idempotency_key="a" * 64, mode="execute", adapter_enabled=True,
+    )
+    first = stable_attempt_key(**base, authorization_id="approval-1")
+    renewed = stable_attempt_key(**base, authorization_id="approval-2")
+    assert first == renewed
+
+
+def test_attempt_key_changes_when_operator_enables_shopify_adapter():
+    base = dict(
+        workspace_id="workspace-1", operation_id="operation-1",
+        authorization_id="approval-1", idempotency_key="a" * 64,
+        mode="execute",
+    )
+    disabled = stable_attempt_key(**base, adapter_enabled=False)
+    enabled = stable_attempt_key(**base, adapter_enabled=True)
+    assert disabled != enabled
