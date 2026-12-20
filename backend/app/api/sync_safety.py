@@ -1,4 +1,3 @@
-
 """Workspace-scoped conflict detection and idempotency checks.
 
 The safety-check endpoints re-read provider data but never invoke a provider
@@ -42,6 +41,7 @@ from app.services.sync_planner import (
 from app.services.sync_safety import (
     build_mapping_profile_hash,
     build_operation_keys,
+    build_target_snapshot_hash,
     stable_hash,
 )
 from app.services.workspace_connectors import (
@@ -130,6 +130,7 @@ def _operation_view(row: WorkspaceSyncOperation) -> dict[str, Any]:
         "payload_hash": row.payload_hash,
         "source_snapshot_hash": row.source_snapshot_hash,
         "target_snapshot_hash": row.target_snapshot_hash,
+        "target_provider_version": row.target_provider_version,
         "mapping_profile_hash": row.mapping_profile_hash,
         "status": row.status,
         "conflict_codes": row.conflict_codes_json or [],
@@ -307,9 +308,27 @@ async def create_sync_safety_check(
             stable_hash(source_entry[1].canonical.model_dump(mode="json"))
             if source_entry and source_entry[1].canonical is not None else stable_hash({"missing": "source"})
         )
+        current_target_version = None
+        if target_connection.provider == "shopify" and target_entry is not None:
+            raw_version = target_entry[0].get("updated_at")
+            current_target_version = raw_version.strip() if isinstance(raw_version, str) else None
+            saved_target_version = saved.get("target_provider_version")
+            if not saved_target_version or not current_target_version:
+                conflict_codes.append("SHOPIFY_TARGET_VERSION_UNAVAILABLE")
+            elif saved_target_version != current_target_version:
+                conflict_codes.append("TARGET_PROVIDER_VERSION_CHANGED")
         current_target_hash = (
-            stable_hash(target_entry[1].canonical.model_dump(mode="json"))
-            if target_entry and target_entry[1].canonical is not None else stable_hash({"missing": "target"})
+            build_target_snapshot_hash(
+                provider=target_connection.provider,
+                canonical_snapshot=target_entry[1].canonical.model_dump(mode="json"),
+                provider_version=current_target_version,
+            )
+            if target_entry and target_entry[1].canonical is not None
+            else build_target_snapshot_hash(
+                provider=target_connection.provider,
+                canonical_snapshot={"missing": "target"},
+                provider_version=current_target_version,
+            )
         )
         if baseline_source_hash and current_source_hash != baseline_source_hash:
             conflict_codes.append("SOURCE_CHANGED_SINCE_PREVIEW")
@@ -368,6 +387,7 @@ async def create_sync_safety_check(
             same_key.last_seen_run_id = run.id
             same_key.preview_id = preview.id
             same_key.last_seen_at = now
+            same_key.target_provider_version = current_target_version
             same_key.seen_count += 1
             same_key.conflict_codes_json = merged_codes
             if merged_codes or same_key.status == "conflict":
@@ -395,6 +415,7 @@ async def create_sync_safety_check(
                 payload_hash=current_payload_hash,
                 source_snapshot_hash=current_source_hash,
                 target_snapshot_hash=current_target_hash,
+                target_provider_version=current_target_version,
                 mapping_profile_hash=profile_hash,
                 status=status,
                 conflict_codes_json=sorted(set(conflict_codes)),
