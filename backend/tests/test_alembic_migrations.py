@@ -47,6 +47,7 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
         "workspace_sync_execution_authorizations",
         "workspace_sync_execution_authorization_audit",
         "workspace_sync_execution_attempts",
+        "workspace_sync_execution_target_locks",
     }.issubset(tables)
     with verify_engine.connect() as connection:
         row = connection.execute(text(
@@ -55,5 +56,9 @@ def test_bootstrap_migration_preserves_existing_data_and_creates_workspace_table
         )).one()
         assert row == ("legacy-store", "connected")
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-        assert version == "20261219_0008"
+        assert version == "20261220_0010"
+        operation_columns = {column["name"] for column in inspect(verify_engine).get_columns("workspace_sync_operations")}
+        authorization_columns = {column["name"] for column in inspect(verify_engine).get_columns("workspace_sync_execution_authorizations")}
+        assert "target_provider_version" in operation_columns
+        assert "target_provider_version" in authorization_columns
     verify_engine.dispose()
