@@ -1,4 +1,4 @@
-"""Workspace-scoped controlled execution attempts (dry-run only in Phase 5.5)."""
+"""Workspace-scoped snapshot-bound controlled execution attempts (Phase 5.8)."""
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import UUID
@@ -9,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
+from app.connectors.shopify import ShopifyAPIError
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -16,7 +18,12 @@ from app.models import (
     WorkspaceSyncExecutionAttempt, WorkspaceSyncExecutionAuthorization,
     WorkspaceSyncOperation, WorkspaceSyncPayloadPreview, WorkspaceSyncRun,
 )
+from app.services.credential_resolver import resolve_connection_credentials
 from app.services.execution_engine import build_attempt_result, stable_attempt_key
+from app.services.secret_store import SecretStoreError, get_secret_store
+from app.services.shopify_write_adapter import ShopifyProductWriteAdapter, ShopifyWriteBlocked
+from app.services.target_execution_lock import TargetExecutionLockError, acquire_shopify_target_lock
+from app.services.workspace_connectors import WorkspaceConnectorError, build_workspace_connector
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/sync", tags=["controlled-sync-execution"])
 
@@ -64,7 +71,12 @@ async def create_execution_attempt(
     identity: AuthenticatedIdentity = Depends(get_current_identity),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """Run a no-network dry-run or record a blocked live-execution request."""
+    """Execute one approved Shopify product update or record a safe blocked outcome.
+
+    The attempt is committed as in_progress before a provider mutation is sent.
+    Duplicate requests replay the ledger entry instead of issuing a second write.
+    Ambiguous mutation outcomes require reconciliation and are never auto-retried.
+    """
     await _active_member(workspace_id, identity, session)
     run = await session.scalar(select(WorkspaceSyncRun).where(
         WorkspaceSyncRun.workspace_id == workspace_id, WorkspaceSyncRun.id == run_id,
@@ -99,6 +111,8 @@ async def create_execution_attempt(
         raise HTTPException(status_code=409, detail="A current, approved two-person authorization is required.")
     if authorization.requested_by == authorization.decided_by or authorization.decided_by is None:
         raise HTTPException(status_code=409, detail="The approval does not satisfy separation of duties.")
+    if authorization.target_connection_id != operation.target_connection_id:
+        raise HTTPException(status_code=409, detail="The authorization target connection does not match the operation.")
     fingerprint_pairs = (
         (authorization.logical_operation_key, operation.logical_operation_key),
         (authorization.idempotency_key, operation.idempotency_key),
@@ -109,6 +123,10 @@ async def create_execution_attempt(
     )
     if any(not left or left != right for left, right in fingerprint_pairs):
         raise HTTPException(status_code=409, detail="Approved fingerprints no longer match the operation. Request fresh safety checks and approval.")
+    if authorization.target_provider_version != operation.target_provider_version:
+        raise HTTPException(status_code=409, detail="The approved provider version no longer matches the operation.")
+    if operation.target_provider == "shopify" and not operation.target_provider_version:
+        raise HTTPException(status_code=409, detail="The approved Shopify target version is missing. Rebuild the preview and approval.")
 
     preview = await session.get(WorkspaceSyncPayloadPreview, operation.preview_id) if operation.preview_id else None
     if preview is None or preview.workspace_id != workspace_id or preview.run_id != run_id or preview.status != "ready_for_review":
@@ -121,6 +139,7 @@ async def create_execution_attempt(
     if (candidate.get("payload_hash") != operation.payload_hash
         or candidate.get("source_snapshot_hash") != operation.source_snapshot_hash
         or candidate.get("target_snapshot_hash") != operation.target_snapshot_hash
+        or candidate.get("target_provider_version") != operation.target_provider_version
         or candidate.get("profile_hash") != operation.mapping_profile_hash):
         raise HTTPException(status_code=409, detail="Payload preview fingerprints changed after approval.")
 
@@ -133,10 +152,17 @@ async def create_execution_attempt(
     if source is None or target is None or source.status != "connected" or target.status != "connected":
         raise HTTPException(status_code=409, detail="Both workspace connections must remain connected.")
 
+    settings = get_settings()
+    adapter_enabled = bool(
+        body.mode == "execute"
+        and target.provider == "shopify"
+        and operation.entity_type == "product"
+        and settings.shopify_write_enabled
+    )
     attempt_key = stable_attempt_key(
         workspace_id=str(workspace_id), operation_id=str(operation_id),
         authorization_id=str(authorization.id), idempotency_key=operation.idempotency_key,
-        mode=body.mode,
+        mode=body.mode, adapter_enabled=adapter_enabled,
     )
     existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
         WorkspaceSyncExecutionAttempt.workspace_id == workspace_id,
@@ -144,33 +170,83 @@ async def create_execution_attempt(
     ))
     if existing is not None:
         return {"attempt": _attempt_view(existing), "replayed": True,
-                "message": "The same execution attempt was already recorded; no new attempt was created."}
+                "message": "This execution attempt already exists. SyncCore will not dispatch a duplicate provider mutation."}
 
-    result = build_attempt_result(
-        mode=body.mode, provider=target.provider, operation_id=str(operation.id),
-        idempotency_key=operation.idempotency_key, payload_hash=operation.payload_hash,
-    )
+    adapter = None
+    if body.mode == "dry_run":
+        result = build_attempt_result(
+            mode=body.mode, provider=target.provider, operation_id=str(operation.id),
+            idempotency_key=operation.idempotency_key, payload_hash=operation.payload_hash,
+        )
+    elif target.provider != "shopify" or operation.entity_type != "product":
+        result = {
+            "operation_id": str(operation.id), "provider": target.provider,
+            "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+            "status": "blocked", "reason_code": "PROVIDER_WRITE_ADAPTER_UNAVAILABLE",
+            "execution_enabled": False, "provider_call_performed": False,
+            "provider_write_performed": False, "writes_performed": 0,
+            "message": "Live execution is currently supported only by the guarded Shopify product adapter.",
+        }
+    elif not settings.shopify_write_enabled:
+        result = {
+            "operation_id": str(operation.id), "provider": "shopify",
+            "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+            "status": "blocked", "reason_code": "SHOPIFY_WRITE_DISABLED",
+            "execution_enabled": False, "provider_call_performed": False,
+            "provider_write_performed": False, "writes_performed": 0,
+            "message": "Shopify execution is disabled by the operator kill switch SHOPIFY_WRITE_ENABLED.",
+        }
+    else:
+        payload_preview = candidate.get("payload_preview") or {}
+        staging_payload = payload_preview.get("payload")
+        if (payload_preview.get("status") != "ready_for_review"
+            or payload_preview.get("payload_format") != "synccore_staging_contract_not_provider_api_request"
+            or not isinstance(staging_payload, dict) or not staging_payload):
+            raise HTTPException(status_code=409, detail="The approved Shopify staging payload is missing or is not ready.")
+        try:
+            credentials = await resolve_connection_credentials(
+                workspace_id=workspace_id, connection_id=target.id, identity=identity,
+                session=session, secret_store=get_secret_store(),
+            )
+            connector = build_workspace_connector(target, credentials, settings=settings)
+            adapter = ShopifyProductWriteAdapter(connector, settings)
+        except HTTPException:
+            raise
+        except (WorkspaceConnectorError, SecretStoreError, OSError):
+            raise HTTPException(status_code=409, detail="The Shopify workspace credentials or connector configuration are unavailable.") from None
+        result = {
+            "operation_id": str(operation.id), "provider": "shopify",
+            "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+            "status": "in_progress", "reason_code": None,
+            "execution_enabled": True, "provider_call_performed": False,
+            "provider_write_performed": False, "writes_performed": 0,
+            "message": "The approved Shopify execution attempt was reserved. Provider preflight and mutation are starting.",
+        }
+
     attempt = WorkspaceSyncExecutionAttempt(
         workspace_id=workspace_id, run_id=run_id, operation_id=operation_id,
         authorization_id=authorization.id, attempt_key=attempt_key,
         idempotency_key=operation.idempotency_key, mode=body.mode,
-        status=result["status"], reason_code=result["reason_code"],
+        status=result["status"], reason_code=result.get("reason_code"),
         result_json=result, requested_by=identity.subject,
     )
     session.add(attempt)
     session.add(WorkspaceSyncEvent(
         workspace_id=workspace_id, run_id=run_id,
-        severity="info" if body.mode == "dry_run" else "warning",
-        event_code="SYNC_DRY_RUN_COMPLETED" if body.mode == "dry_run" else "SYNC_EXECUTION_BLOCKED",
+        severity="info" if body.mode == "dry_run" else ("warning" if result["status"] == "blocked" else "info"),
+        event_code=(
+            "SYNC_DRY_RUN_COMPLETED" if body.mode == "dry_run"
+            else ("SYNC_EXECUTION_STARTED" if result["status"] == "in_progress" else "SYNC_EXECUTION_BLOCKED")
+        ),
         message=result["message"], source_record_id=operation.source_record_id,
         target_record_id=operation.target_record_id,
-        details_json={"attempt_key": attempt_key, "reason_code": result["reason_code"],
-                      "provider_call_performed": False, "writes_performed": 0},
+        details_json={"attempt_key": attempt_key, "reason_code": result.get("reason_code"),
+                      "provider_call_performed": result.get("provider_call_performed", False),
+                      "writes_performed": result.get("writes_performed", 0)},
     ))
     try:
         await session.commit()
     except IntegrityError:
-        # A concurrent identical request may win the unique attempt-key race.
         await session.rollback()
         existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
             WorkspaceSyncExecutionAttempt.workspace_id == workspace_id,
@@ -178,12 +254,99 @@ async def create_execution_attempt(
         ))
         if existing is not None:
             return {"attempt": _attempt_view(existing), "replayed": True,
-                    "message": "The same execution attempt was already recorded; no new attempt was created."}
-        raise HTTPException(status_code=409, detail="The execution attempt could not be recorded because of a concurrent state change.") from None
-    await session.refresh(attempt)
-    return {"attempt": _attempt_view(attempt), "replayed": False,
-            "message": result["message"]}
+                    "message": "A concurrent request already reserved this attempt. No duplicate provider mutation was dispatched."}
+        raise HTTPException(status_code=409, detail="The execution attempt could not be reserved because of a concurrent state change.") from None
 
+    # The durable attempt is reserved first. Then acquire the database mutex
+    # for this workspace/connection/product and keep it until result commit.
+    if adapter is not None:
+        try:
+            await acquire_shopify_target_lock(
+                session,
+                workspace_id=workspace_id,
+                target_connection_id=target.id,
+                target_record_id=operation.target_record_id,
+            )
+            adapter_result = await adapter.update_product(
+                product_id=operation.target_record_id,
+                staging_payload=staging_payload,
+                expected_updated_at=operation.target_provider_version,
+            )
+            result = {
+                **adapter_result,
+                "operation_id": str(operation.id),
+                "idempotency_key": operation.idempotency_key,
+                "payload_hash": operation.payload_hash,
+                "execution_enabled": True,
+                "provider_call_performed": True,
+                "writes_performed": 1 if adapter_result.get("provider_write_performed") is True else 0,
+            }
+            result.setdefault(
+                "message",
+                "Shopify product update and post-write reconciliation completed."
+                if result.get("status") == "succeeded"
+                else "Shopify write outcome requires reconciliation before another attempt.",
+            )
+        except TargetExecutionLockError:
+            result = {
+                "operation_id": str(operation.id), "provider": "shopify",
+                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+                "status": "blocked", "reason_code": "SHOPIFY_TARGET_LOCK_UNAVAILABLE",
+                "execution_enabled": True, "provider_call_performed": False,
+                "provider_write_performed": False, "writes_performed": 0,
+                "message": "The target product execution lock could not be acquired. No Shopify mutation was sent.",
+            }
+        except ShopifyWriteBlocked as exc:
+            result = {
+                "operation_id": str(operation.id), "provider": "shopify",
+                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+                "status": "blocked", "reason_code": "SHOPIFY_WRITE_PRECONDITION_FAILED",
+                "execution_enabled": True, "provider_call_performed": True,
+                "provider_write_performed": False, "writes_performed": 0,
+                "message": str(exc),
+            }
+        except ShopifyAPIError:
+            result = {
+                "operation_id": str(operation.id), "provider": "shopify",
+                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+                "status": "failed", "reason_code": "SHOPIFY_PREFLIGHT_FAILED",
+                "execution_enabled": True, "provider_call_performed": True,
+                "provider_write_performed": False, "writes_performed": 0,
+                "message": "Shopify preflight could not be completed; no product mutation was dispatched.",
+            }
+        except Exception:
+            result = {
+                "operation_id": str(operation.id), "provider": "shopify",
+                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
+                "status": "reconciliation_required", "reason_code": "EXECUTION_OUTCOME_UNKNOWN",
+                "execution_enabled": True, "provider_call_performed": True,
+                "provider_write_performed": None, "writes_performed": 0,
+                "message": "The execution path ended unexpectedly. Verify the Shopify product before attempting any retry.",
+            }
+
+        attempt.status = result["status"]
+        attempt.reason_code = result.get("reason_code")
+        attempt.result_json = result
+        event_code = (
+            "SYNC_EXECUTION_SUCCEEDED" if result["status"] == "succeeded"
+            else ("SYNC_RECONCILIATION_REQUIRED" if result["status"] == "reconciliation_required" else "SYNC_EXECUTION_BLOCKED")
+        )
+        session.add(WorkspaceSyncEvent(
+            workspace_id=workspace_id, run_id=run_id,
+            severity="info" if result["status"] == "succeeded" else "warning",
+            event_code=event_code, message=result["message"],
+            source_record_id=operation.source_record_id, target_record_id=operation.target_record_id,
+            details_json={
+                "attempt_key": attempt_key, "reason_code": result.get("reason_code"),
+                "provider_call_performed": result.get("provider_call_performed"),
+                "provider_write_performed": result.get("provider_write_performed"),
+                "writes_performed": result.get("writes_performed"),
+            },
+        ))
+        await session.commit()
+
+    await session.refresh(attempt)
+    return {"attempt": _attempt_view(attempt), "replayed": False, "message": result["message"]}
 
 @router.get("/runs/{run_id}/execution-attempts")
 async def list_execution_attempts(
@@ -209,4 +372,4 @@ async def list_execution_attempts(
         WorkspaceSyncExecutionAttempt.run_id == run_id,
     ).order_by(WorkspaceSyncExecutionAttempt.created_at.desc()))).all()
     return {"items": [_attempt_view(row) for row in rows], "count": len(rows),
-            "provider_writes_enabled": False}
+            "provider_writes_enabled": get_settings().shopify_write_enabled, "supported_write_provider": "shopify"}
