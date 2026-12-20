@@ -11,7 +11,8 @@ from typing import Any
 
 
 def stable_attempt_key(*, workspace_id: str, operation_id: str, authorization_id: str,
-                       idempotency_key: str, mode: str, adapter_enabled: bool = False) -> str:
+                       idempotency_key: str, mode: str, adapter_enabled: bool = False,
+                       retry_generation: str | None = None) -> str:
     """Bind a single dispatch to the content snapshot, not the approval's lifetime.
 
     A renewed approval must not create a second write attempt for the same
@@ -25,6 +26,7 @@ def stable_attempt_key(*, workspace_id: str, operation_id: str, authorization_id
         "idempotency_key": idempotency_key,
         "mode": mode,
         "adapter_enabled": bool(adapter_enabled),
+        "retry_generation": retry_generation,
         "policy": "controlled-execution-v2-snapshot-bound",
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
