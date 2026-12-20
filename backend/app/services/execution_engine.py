@@ -11,14 +11,21 @@ from typing import Any
 
 
 def stable_attempt_key(*, workspace_id: str, operation_id: str, authorization_id: str,
-                       idempotency_key: str, mode: str) -> str:
+                       idempotency_key: str, mode: str, adapter_enabled: bool = False) -> str:
+    """Bind a single dispatch to the content snapshot, not the approval's lifetime.
+
+    A renewed approval must not create a second write attempt for the same
+    approved operation. The capability state is included so an execution
+    blocked while the operator kill switch is off does not block a later,
+    separately enabled execution attempt.
+    """
     payload = {
         "workspace_id": workspace_id,
         "operation_id": operation_id,
-        "authorization_id": authorization_id,
         "idempotency_key": idempotency_key,
         "mode": mode,
-        "policy": "controlled-execution-v1",
+        "adapter_enabled": bool(adapter_enabled),
+        "policy": "controlled-execution-v2-snapshot-bound",
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
