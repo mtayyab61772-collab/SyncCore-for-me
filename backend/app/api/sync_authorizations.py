@@ -102,6 +102,7 @@ def _authorization_view(row: WorkspaceSyncExecutionAuthorization) -> dict[str, A
         "payload_hash": row.payload_hash,
         "source_snapshot_hash": row.source_snapshot_hash,
         "target_snapshot_hash": row.target_snapshot_hash,
+        "target_provider_version": row.target_provider_version,
         "mapping_profile_hash": row.mapping_profile_hash,
         "approval_policy_version": row.approval_policy_version,
         "status": effective_status,
@@ -193,6 +194,8 @@ async def _validate_approval_basis(
     )
     if any(not value for value in required_hashes):
         raise HTTPException(status_code=409, detail="The operation is missing one or more required approval fingerprints.")
+    if operation.target_provider == "shopify" and not operation.target_provider_version:
+        raise HTTPException(status_code=409, detail="The Shopify target version is missing. Create a fresh payload preview and safety check.")
 
     connections = (await session.scalars(select(IntegrationConnection).where(
         IntegrationConnection.workspace_id == workspace_id,
@@ -227,6 +230,7 @@ async def _validate_approval_basis(
         candidate.get("payload_hash") != operation.payload_hash
         or candidate.get("source_snapshot_hash") != operation.source_snapshot_hash
         or candidate.get("target_snapshot_hash") != operation.target_snapshot_hash
+        or candidate.get("target_provider_version") != operation.target_provider_version
         or candidate.get("profile_hash") != operation.mapping_profile_hash
         or candidate.get("identity_status") != "matched_exact_sku"
     ):
@@ -240,6 +244,7 @@ def _same_snapshot(row: WorkspaceSyncExecutionAuthorization, operation: Workspac
         and row.payload_hash == operation.payload_hash
         and row.source_snapshot_hash == operation.source_snapshot_hash
         and row.target_snapshot_hash == operation.target_snapshot_hash
+        and row.target_provider_version == operation.target_provider_version
         and row.mapping_profile_hash == operation.mapping_profile_hash
     )
 
@@ -288,8 +293,9 @@ async def request_execution_authorization(
         payload_hash=operation.payload_hash,
         source_snapshot_hash=operation.source_snapshot_hash,
         target_snapshot_hash=operation.target_snapshot_hash,
+        target_provider_version=operation.target_provider_version,
         mapping_profile_hash=operation.mapping_profile_hash,
-        approval_policy_version="two-person-approval-v1",
+        approval_policy_version="two-person-approval-v2-provider-version",
         status="pending",
         requested_by=identity.subject,
         request_reason=body.reason.strip(),
