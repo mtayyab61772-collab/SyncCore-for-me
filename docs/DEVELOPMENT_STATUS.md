@@ -1,6 +1,6 @@
 # NEXAFAB SyncCore — Development Status
 
-Last updated: 17 December 2026
+Last updated: 20 December 2026
 
 ## Product direction
 
@@ -95,18 +95,6 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 5. Build a separate SAP Business One connector if target customers require it.
 6. Run end-to-end tests against authorized synthetic customer data before any production launch.
 
-## Verified on 17 December 2026 — Phase 4.1 workspace-aware credential foundation
-
-- Added AES-256-GCM encrypted file-backed secret storage. Secrets are stored outside PostgreSQL; database connection records retain only opaque credential references.
-- Secret storage fails closed by default and can be enabled explicitly with SECRET_STORE_BACKEND=encrypted_file and a base64-encoded 32-byte SECRET_ENCRYPTION_KEY. The key and encrypted files are kept outside the Git repository.
-- Added owner/admin-only credential store/rotate and revoke APIs. Request values are masked with Pydantic SecretStr, and response/validation tests verify that secrets are not echoed.
-- Credential rotation creates a new reference before switching the database pointer; revocation removes the pointer and disables synchronization even if encrypted-file cleanup is temporarily unavailable.
-- Added workspace-authorized credential resolution. It requires active membership and checks both workspace_id and connection_id, preventing cross-workspace connection lookup.
-- Added metadata-only credential lifecycle audit records and additive Alembic revision 20261217_0003.
-- Added tests for encryption, wrong-key rejection, deletion, key validation, workspace isolation, authorization, non-disclosure, rotation, revocation and audit history.
-- Backend tests: 82 passed, 1 skipped. The tests and migration regression use temporary SQLite databases and in-memory/fake credentials; no live customer secrets or provider tokens were used.
-- The encrypted-file backend is a local/self-hosted implementation. A HashiCorp Vault/AWS Secrets Manager adapter, external key-management integration and operational key-rotation workflow are not included.
-- Shopify, SAP and Zoho connector clients still use their existing application-level configuration; they do not yet obtain credentials through the workspace resolver. Provider OAuth, token refresh and live credential verification are the next integration work. Synchronization remains disabled for newly stored credentials.
 
 ## Implemented on 19 December 2026 — Phase 4.2 workspace-aware connector integration
 
@@ -120,7 +108,6 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Focused connector/credential tests: 16 passed. Full backend suite: 91 passed, 1 skipped. No live provider credentials were used; live Shopify/SAP verification remains pending.
 - All supported operations in this milestone are read-only. `sync_enabled` remains false, and no business-system writes were enabled or performed.
 
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
 
 ## Implemented on 19 December 2026 — Phase 4.3 workspace connector management dashboard
 
@@ -133,6 +120,7 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - The UI does not expose auto-sync or provider write actions. Connection `sync_enabled` remains disabled.
 - Frontend TypeScript compilation and Vite production build passed. Authenticated live provider interaction was not performed because no live user JWT or new customer credentials were supplied for this milestone.
 
+
 ## Implemented on 19 December 2026 — Phase 5.1 workspace sync orchestration foundation
 
 - Added workspace-scoped `WorkspaceSyncRun` and `WorkspaceSyncEvent` persistence, with additive Alembic revision `20261219_0004`.
@@ -143,6 +131,7 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Run/event persistence stores audit metadata and issue codes, not credentials or raw provider payloads.
 - No automatic synchronization, provider writes, or changes to `sync_enabled` were introduced.
 - Full backend regression suite: 96 passed, 1 skipped. Live provider plan execution was not run because no customer credentials were supplied for this milestone.
+
 
 ## Implemented on 19 December 2026 — Phase 5.2 canonical transformation and destination payload preview
 
@@ -172,12 +161,14 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added append-only request/decision/stale/expiry/revocation audit events and workspace APIs to inspect approval records.
 - Added additive Alembic revision 20261219_0007. The approval state is an internal prerequisite only; provider writes remain unauthorized and execution stays disabled.
 
+
 ## Implemented on 19 December 2026 — Phase 5.5 controlled execution foundation
 
 - Added workspace-scoped execution-attempt ledger, deterministic attempt keys, replay handling, owner/admin access, and attempt history API.
 - Added preflight checks for two-person approval, approval expiry, safety freshness, exact identity, connection state, preview status, and approved fingerprints.
 - Internal dry-run records preflight only and performs no provider request. Live execution attempts are recorded as blocked (PROVIDER_WRITE_ADAPTER_DISABLED).
 - Added migration 20261219_0008. Provider write adapters remain disabled; Shopify/SAP writes were not attempted.
+
 
 ## Implemented on 19 December 2026 — Phase 5.6 Shopify controlled product write adapter
 
@@ -194,3 +185,14 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Added tests for successful read-back and post-write mismatch handling.
 - Focused Shopify adapter and connector tests: 11 passed. Full backend suite: 125 passed, 1 skipped.
 - The adapter remains separate from the Phase 5.5 execution-attempt API. Live execution remains blocked, SHOPIFY_WRITE_ENABLED defaults false, and no real Shopify write was attempted.
+
+## Implemented on 20 December 2026 � Phase 5.8 snapshot-bound Shopify execution integration
+
+- Captured Shopify updated_at during the existing target payload read and included it in the target snapshot hash. No additional planning read was added.
+- Persisted the provider version on workspace sync operations and two-person execution authorizations. Approval request, approval decision and execution validate the exact same value.
+- Added additive Alembic migration 20261220_0009 for nullable target_provider_version columns. Legacy operations without the version fail closed and must be replanned and reapproved.
+- Connected the workspace execution API to the Shopify product adapter behind SHOPIFY_WRITE_ENABLED, which remains false by default. Adapter preflight validates store identity, write_products scope, product GID and approved updatedAt; post-write read-back is required for success.
+- Added additive migration 20261220_0010 and per-workspace/connection/product database mutex rows, PostgreSQL SELECT FOR UPDATE serialization, operation-level idempotency across renewed approvals, and safe reconciliation-required handling for uncertain mutation outcomes.
+- SAP writes remain blocked. Shopify variant, SKU, price and inventory writes remain unsupported. No real Shopify write was attempted.
+- Focused regression suite: 30 passed. Full backend suite: 131 passed, 1 skipped. Frontend TypeScript/Vite production build passed.
+- Verification used temporary test databases and fake provider connectors. Production PostgreSQL and a real customer Shopify store were not used for live execution verification.
