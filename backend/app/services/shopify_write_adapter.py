@@ -6,6 +6,7 @@ closed until a separately reviewed activation milestone.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.config import Settings
@@ -51,9 +52,15 @@ class ShopifyProductWriteAdapter:
             raise ShopifyWriteBlocked("Shopify writes are disabled by SHOPIFY_WRITE_ENABLED.")
         if not isinstance(expected_updated_at, str) or not expected_updated_at.strip():
             raise ShopifyWriteBlocked("A previously observed Shopify updatedAt value is required.")
+        if not isinstance(product_id, str) or not re.fullmatch(r"gid://shopify/Product/[0-9]+", product_id):
+            raise ShopifyWriteBlocked("A valid Shopify Product GID is required.")
         fields = build_shopify_product_update_fields(staging_payload)
 
         identity = await self.connector.get_shop_and_scopes()
+        expected_domain = str(getattr(self.connector.settings, "shopify_shop_domain", "") or "").strip().lower()
+        actual_domain = str(((identity.get("shop") or {}).get("domain")) or "").strip().lower()
+        if not expected_domain or actual_domain != expected_domain:
+            raise ShopifyWriteBlocked("The authenticated Shopify store does not match the workspace target connection.")
         scopes = set(identity.get("granted_scopes") or [])
         if "write_products" not in scopes:
             raise ShopifyWriteBlocked("The Shopify app is missing the required write_products scope.")
@@ -65,9 +72,27 @@ class ShopifyProductWriteAdapter:
         try:
             updated = await self.connector.update_product_fields(product_id, fields)
         except ShopifyAPIError:
-            raise
+            # A provider/transport failure can occur after Shopify received the mutation.
+            # Never auto-retry an ambiguous mutation outcome.
+            return {
+                "provider": "shopify", "entity_type": "product",
+                "status": "reconciliation_required",
+                "reason_code": "SHOPIFY_MUTATION_OUTCOME_UNKNOWN",
+                "product_id": product_id, "updated_at": None,
+                "updated_fields": sorted(fields), "mismatched_fields": [],
+                "provider_write_performed": None,
+                "message": "The Shopify mutation response was not confirmed. Reconcile the product before any retry.",
+            }
         if updated.get("id") != product_id:
-            raise ShopifyWriteBlocked("Shopify did not confirm the expected product identity.")
+            return {
+                "provider": "shopify", "entity_type": "product",
+                "status": "reconciliation_required",
+                "reason_code": "SHOPIFY_MUTATION_IDENTITY_UNCONFIRMED",
+                "product_id": product_id, "updated_at": updated.get("updated_at"),
+                "updated_fields": sorted(fields), "mismatched_fields": [],
+                "provider_write_performed": None,
+                "message": "Shopify did not confirm the expected product identity after the mutation. Reconcile before retrying.",
+            }
         # A successful mutation response is not sufficient evidence of persisted
         # state. Read the product back and compare only the fields this attempt changed.
         try:
