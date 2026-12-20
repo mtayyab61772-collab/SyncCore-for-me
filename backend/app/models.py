@@ -345,6 +345,8 @@ class IntegrationCredentialAudit(Base):
     action: Mapped[str] = mapped_column(String(30))
     actor_id: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class WorkspaceSyncRun(Base):
     """Workspace-scoped orchestration plan and synchronization run ledger.
 
@@ -411,6 +413,7 @@ class WorkspaceSyncEvent(Base):
     target_record_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     details_json: Mapped[dict] = mapped_column("details", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
 
 class DestinationMappingRule(Base):
     """Explicit workspace-approved canonical-to-destination field mapping."""
@@ -498,6 +501,7 @@ class WorkspaceSyncPayloadPreview(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+
 class WorkspaceSyncOperation(Base):
     """Workspace-scoped idempotency ledger for non-executable sync candidates."""
 
@@ -537,6 +541,7 @@ class WorkspaceSyncOperation(Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     source_snapshot_hash: Mapped[str] = mapped_column(String(64))
     target_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    target_provider_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     mapping_profile_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(30), default="ready_for_review", index=True)
     conflict_codes_json: Mapped[list] = mapped_column("conflict_codes", JSON, default=list)
@@ -580,6 +585,7 @@ class WorkspaceSyncExecutionAuthorization(Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     source_snapshot_hash: Mapped[str] = mapped_column(String(64))
     target_snapshot_hash: Mapped[str] = mapped_column(String(64))
+    target_provider_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     mapping_profile_hash: Mapped[str] = mapped_column(String(64))
     approval_policy_version: Mapped[str] = mapped_column(String(40), default="two-person-approval-v1")
     status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
@@ -625,6 +631,30 @@ class WorkspaceSyncExecutionAuthorizationAudit(Base):
     note: Mapped[str] = mapped_column(String(1000), default="")
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkspaceSyncExecutionTargetLock(Base):
+    """Stable database row used as a transaction-scoped target-product mutex."""
+
+    __tablename__ = "workspace_sync_execution_target_locks"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "target_connection_id", "target_record_id",
+            name="uq_workspace_sync_target_lock",
+        ),
+        Index("ix_workspace_sync_target_lock_connection", "workspace_id", "target_connection_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    target_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+    )
+    target_record_id: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
 
 class WorkspaceSyncExecutionAttempt(Base):
     """Idempotent execution-attempt ledger; Phase 5.5 is dry-run only."""
