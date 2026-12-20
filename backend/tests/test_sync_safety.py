@@ -1,5 +1,4 @@
-
-from app.services.sync_safety import build_operation_keys, build_mapping_profile_hash, stable_hash
+from app.services.sync_safety import build_operation_keys, build_mapping_profile_hash, build_target_snapshot_hash, stable_hash
 
 
 def _keys(**overrides):
