@@ -192,7 +192,7 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Persisted the provider version on workspace sync operations and two-person execution authorizations. Approval request, approval decision and execution validate the exact same value.
 - Added additive Alembic migration 20261220_0009 for nullable target_provider_version columns. Legacy operations without the version fail closed and must be replanned and reapproved.
 - Connected the workspace execution API to the Shopify product adapter behind SHOPIFY_WRITE_ENABLED, which remains false by default. Adapter preflight validates store identity, write_products scope, product GID and approved updatedAt; post-write read-back is required for success.
-- Added additive migration 20261220_0010 and per-workspace/connection/product database mutex rows, PostgreSQL SELECT FOR UPDATE serialization, operation-level idempotency across renewed approvals, and safe reconciliation-required handling for uncertain mutation outcomes.
+- Added additive migration 20261220_0010 and per-workspace/connection/product database mutex rows, PostgreSQL SELECT FOR UPDATE serialization, operation-level idempotency across renewed approvals, safe retry generations only after proven no-write failures, and reconciliation-required handling for uncertain mutation outcomes.
 - SAP writes remain blocked. Shopify variant, SKU, price and inventory writes remain unsupported. No real Shopify write was attempted.
-- Focused regression suite: 30 passed. Full backend suite: 131 passed, 1 skipped. Frontend TypeScript/Vite production build passed.
+- Focused regression suite: 30 passed. Full backend suite: 132 passed, 1 skipped. Frontend TypeScript/Vite production build passed.
 - Verification used temporary test databases and fake provider connectors. Production PostgreSQL and a real customer Shopify store were not used for live execution verification.
