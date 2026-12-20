@@ -14,7 +14,7 @@ Connect the approved workspace execution path to the Shopify product write adapt
 - Before the mutation, the adapter verifies the exact workspace store identity, write_products scope, Shopify Product GID, and the current updatedAt against the approved value.
 - The adapter then performs the allow-listed product update and a fresh read-back. A successful mutation is not reported as succeeded until read-back values match.
 - Mutation transport/provider errors with uncertain outcomes, unexpected product identities, or read-back failures are recorded as reconciliation_required; SyncCore does not automatically retry them.
-- The execution attempt is durably reserved before the provider call. Repeated requests for the same operation/content/capability state replay the existing attempt instead of dispatching another write. Renewing approval does not create a second attempt for the same unchanged operation. Changing the operator kill switch from disabled to enabled creates a distinct capability-state attempt.
+- The execution attempt is durably reserved before the provider call. Repeated requests for the same operation/content/capability state replay the existing attempt instead of dispatching another write. Renewing approval does not create a second attempt for the same unchanged operation. A new approval can create a retry generation only after a terminal blocked/failed attempt whose ledger explicitly records provider_write_performed=false. Succeeded, in-progress and reconciliation-required attempts cannot be retried through this path. Changing the operator kill switch from disabled to enabled creates a distinct capability-state attempt.
 - Added additive Alembic revision 20261220_0010 and a PostgreSQL transaction-scoped lock row per workspace, target connection and target product. The lock is held while the adapter preflights, mutates and reconciles; other SyncCore execution attempts targeting the same product serialize behind it. Lock rows are retained; the database transaction releases the lock automatically on commit/rollback or connection loss. SQLite tests validate the unique lock-row behavior; PostgreSQL row-level serialization uses SELECT FOR UPDATE. Unsupported database dialects fail closed.
 - Added workspace audit events for execution start, blocked outcomes, successful reconciliation and reconciliation-required outcomes.
 
@@ -37,7 +37,7 @@ Connect the approved workspace execution path to the Shopify product write adapt
 
 ## Verification
 
-- Full backend regression suite: 131 passed, 1 skipped.
+- Full backend regression suite: 132 passed, 1 skipped.
 - Full backend suite: 131 passed, 1 skipped.
 - Frontend TypeScript/Vite production build: passed.
 - Tests use temporary databases and fake provider connectors. No live Shopify write was attempted.
