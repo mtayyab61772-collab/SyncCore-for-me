@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import sync_authorizations as authorization_api
 from app.api import sync_execution as execution_api
+from app.config import Settings
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -99,6 +101,7 @@ async def _setup_app(*, operation_status="ready_for_review", last_seen_minutes_a
             "target_snapshot_hash": "b" * 64,
             "payload_hash": "c" * 64,
             "profile_hash": "d" * 64,
+            "target_provider_version": "2026-12-20T10:00:00Z",
         }
         preview = WorkspaceSyncPayloadPreview(
             id=preview_id,
@@ -113,8 +116,13 @@ async def _setup_app(*, operation_status="ready_for_review", last_seen_minutes_a
             preview_json={
                 "items": [{
                     "source_record_id": "source-product-1",
-                    "target_record_id": "target-product-1",
+                    "target_record_id": "gid://shopify/Product/12345",
                     "identity_status": "matched_exact_sku",
+                    "payload_preview": {
+                        "status": "ready_for_review",
+                        "payload_format": "synccore_staging_contract_not_provider_api_request",
+                        "payload": {"title": "Approved title"},
+                    },
                     **fingerprints,
                 }],
             },
@@ -133,12 +141,13 @@ async def _setup_app(*, operation_status="ready_for_review", last_seen_minutes_a
             target_provider="shopify",
             entity_type="product",
             source_record_id="source-product-1",
-            target_record_id="target-product-1",
+            target_record_id="gid://shopify/Product/12345",
             logical_operation_key="f" * 64,
             idempotency_key="1" * 64,
             payload_hash=fingerprints["payload_hash"],
             source_snapshot_hash=fingerprints["source_snapshot_hash"],
             target_snapshot_hash=fingerprints["target_snapshot_hash"],
+            target_provider_version=fingerprints["target_provider_version"],
             mapping_profile_hash=fingerprints["profile_hash"],
             status=operation_status,
             conflict_codes_json=[] if operation_status == "ready_for_review" else ["DUPLICATE_TARGET_SKU"],
@@ -183,6 +192,7 @@ async def test_two_person_approval_is_hash_bound_audited_and_revocable():
         assert requested.status_code == 201, requested.text
         authorization = requested.json()["authorization"]
         assert authorization["status"] == "pending"
+        assert authorization["target_provider_version"] == "2026-12-20T10:00:00Z"
         assert authorization["provider_writes_authorized"] is False
         authorization_id = authorization["id"]
 
@@ -327,13 +337,15 @@ async def test_fingerprint_change_after_request_marks_authorization_stale():
         await client.aclose()
         await engine.dispose()
 
+
 @pytest.mark.asyncio
-async def test_controlled_execution_dry_run_is_idempotent_and_live_mode_fails_closed():
+async def test_controlled_execution_dry_run_is_idempotent_and_live_mode_fails_closed(monkeypatch):
     (
         engine, _, identity_state, client,
         workspace_id, run_id, operation_id,
     ) = await _setup_app()
     client._transport.app.include_router(execution_api.router)
+    monkeypatch.setattr(execution_api, "get_settings", lambda: Settings(shopify_write_enabled=False))
     base = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}"
     try:
         requested = await client.post(
@@ -375,13 +387,121 @@ async def test_controlled_execution_dry_run_is_idempotent_and_live_mode_fails_cl
         assert live.status_code == 201, live.text
         blocked = live.json()["attempt"]
         assert blocked["status"] == "blocked"
-        assert blocked["reason_code"] == "PROVIDER_WRITE_ADAPTER_DISABLED"
+        assert blocked["reason_code"] == "SHOPIFY_WRITE_DISABLED"
         assert blocked["result"]["writes_performed"] == 0
 
         history = await client.get(f"{base}/execution-attempts")
         assert history.status_code == 200
         assert history.json()["count"] == 2
         assert history.json()["provider_writes_enabled"] is False
+    finally:
+        await client.aclose()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_approved_snapshot_reaches_shopify_adapter_and_replay_does_not_write_twice(monkeypatch):
+    engine, _, identity_state, client, workspace_id, run_id, operation_id = await _setup_app()
+    client._transport.app.include_router(execution_api.router)
+
+    class FakeShopify:
+        def __init__(self):
+            self.settings = SimpleNamespace(shopify_shop_domain="approval-target.myshopify.com")
+            self.version = "2026-12-20T10:00:00Z"
+            self.product = {"title": "Old title", "vendor": "Example"}
+            self.writes = 0
+            self.reads = 0
+
+        async def get_shop_and_scopes(self):
+            return {"shop": {"domain": "approval-target.myshopify.com"},
+                    "granted_scopes": ["read_products", "write_products"]}
+
+        async def get_product_for_update(self, product_id):
+            self.reads += 1
+            return {"id": product_id, "updatedAt": self.version, **self.product}
+
+        async def update_product_fields(self, product_id, fields):
+            self.writes += 1
+            self.product.update(fields)
+            self.version = "2026-12-20T10:01:00Z"
+            return {"id": product_id, "updated_at": self.version}
+
+    fake = FakeShopify()
+    async def fake_resolve(**kwargs):
+        return {"client_id": "test-client", "client_secret": "test-secret"}
+
+    monkeypatch.setattr(execution_api, "get_settings", lambda: Settings(shopify_write_enabled=True))
+    monkeypatch.setattr(execution_api, "get_secret_store", lambda: object())
+    monkeypatch.setattr(execution_api, "resolve_connection_credentials", fake_resolve)
+    monkeypatch.setattr(execution_api, "build_workspace_connector", lambda *args, **kwargs: fake)
+
+    base = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}"
+    try:
+        requested = await client.post(
+            f"{base}/operations/{operation_id}/authorization-requests",
+            json={"reason": "Approve the exact Shopify version and approved payload."},
+        )
+        assert requested.status_code == 201, requested.text
+        authorization_id = requested.json()["authorization"]["id"]
+        identity_state["subject"] = "approver"
+        approved = await client.post(
+            f"{base}/authorizations/{authorization_id}/decision",
+            json={"approved": True, "note": "Approved after checking the target version."},
+        )
+        assert approved.status_code == 200, approved.text
+
+        identity_state["subject"] = "requester"
+        live = await client.post(
+            f"{base}/operations/{operation_id}/execution-attempts",
+            json={"mode": "execute"},
+        )
+        assert live.status_code == 201, live.text
+        attempt = live.json()["attempt"]
+        assert attempt["status"] == "succeeded"
+        assert attempt["result"]["reconciliation_status"] == "verified"
+        assert attempt["result"]["provider_write_performed"] is True
+        assert fake.writes == 1
+        assert fake.reads == 2
+
+        replay = await client.post(
+            f"{base}/operations/{operation_id}/execution-attempts",
+            json={"mode": "execute"},
+        )
+        assert replay.status_code == 201, replay.text
+        assert replay.json()["replayed"] is True
+        assert fake.writes == 1
+    finally:
+        await client.aclose()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_shopify_version_change_after_authorization_request_blocks_approval():
+    engine, session_factory, identity_state, client, workspace_id, run_id, operation_id = await _setup_app()
+    base = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}"
+    try:
+        requested = await client.post(
+            f"{base}/operations/{operation_id}/authorization-requests",
+            json={"reason": "Request approval for this exact Shopify version."},
+        )
+        assert requested.status_code == 201, requested.text
+        authorization_id = requested.json()["authorization"]["id"]
+        async with session_factory() as session:
+            operation = await session.get(WorkspaceSyncOperation, operation_id)
+            operation.target_provider_version = "2026-12-20T10:02:00Z"
+            await session.commit()
+
+        identity_state["subject"] = "approver"
+        decision = await client.post(
+            f"{base}/authorizations/{authorization_id}/decision",
+            json={"approved": True, "note": "Approve only if the version is unchanged."},
+        )
+        assert decision.status_code == 409
+        async with session_factory() as session:
+            authorization = await session.get(
+                WorkspaceSyncExecutionAuthorization, UUID(authorization_id)
+            )
+            assert authorization.status == "stale"
     finally:
         await client.aclose()
         await engine.dispose()
