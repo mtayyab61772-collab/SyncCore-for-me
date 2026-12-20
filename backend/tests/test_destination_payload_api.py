@@ -34,7 +34,7 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
         await connection.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     secrets = InMemorySecretStore()
-    target_state = {"title": "Payload Example", "duplicate": False}
+    target_state = {"title": "Payload Example", "duplicate": False, "updated_at": "2026-12-20T10:00:00Z"}
 
     async with session_factory() as session:
         workspace = Workspace(name="Payload Workspace", slug="payload-workspace")
@@ -107,23 +107,33 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
     async def fake_fetch(provider, connector, entity_type, *, limit=50, cursor=None):
         suffix = "source" if connector["connection_id"] == str(source_id) else "target"
         item_id = "source-product-001" if suffix == "source" else "target-product-001"
+        items = [{
+            "external_id": item_id,
+            "updated_at": target_state["updated_at"] if suffix == "target" else "2026-12-20T09:00:00Z",
+            "title": "Payload Example" if suffix == "source" else target_state["title"],
+            "vendor": "Example Vendor",
+            "variants": [{
+                "id": suffix + "-variant-001",
+                "sku": "SKU-001",
+                "price": "10.00",
+            }],
+        }]
+        if suffix == "target" and target_state["duplicate"]:
+            items.append({
+                "external_id": "target-product-002",
+                "title": "Second target product",
+                "vendor": "Example Vendor",
+                "variants": [{
+                    "id": "target-variant-002",
+                    "sku": "SKU-001",
+                    "price": "10.00",
+                }],
+            })
         return {
             "provider": provider,
             "entity_type": entity_type,
             "mode": "read_only",
-            "data": {
-                "items": [{
-                    "external_id": item_id,
-                    "title": "Payload Example" if suffix == "source" else target_state["title"],
-                    "vendor": "Example Vendor",
-                    "variants": [{
-                        "id": suffix + "-variant-001",
-                        "sku": "SKU-001",
-                        "price": "10.00",
-                    }],
-                }],
-                "has_next_page": False,
-            },
+            "data": {"items": items, "has_next_page": False},
         }
 
     monkeypatch.setattr(payload_api, "get_secret_store", lambda: secrets)
@@ -205,6 +215,7 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
             assert payload["result"]["execution_enabled"] is False
             candidate = payload["result"]["items"][0]
             assert candidate["identity_status"] == "matched_exact_sku"
+            assert candidate["target_provider_version"] == target_state["updated_at"]
             assert candidate["action_candidate"] == "update_candidate"
             assert candidate["payload_preview"]["payload"]["title"] == "Payload Example"
             assert candidate["payload_preview"]["payload"]["variants"] == [{"sku": "SKU-001"}]
@@ -234,10 +245,12 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
             assert replay_check.json()["operations"][0]["seen_count"] == 2
 
             target_state["title"] = "Externally edited target"
+            target_state["updated_at"] = "2026-12-20T10:05:00Z"
             changed_check = await client.post(safety_url, json={"limit": 10})
             assert changed_check.status_code == 201, changed_check.text
             assert changed_check.json()["summary"]["conflicts"] == 1
             assert "TARGET_CHANGED_SINCE_PREVIEW" in changed_check.json()["operations"][0]["conflict_codes"]
+            assert "TARGET_PROVIDER_VERSION_CHANGED" in changed_check.json()["operations"][0]["conflict_codes"]
 
             conflicts = await client.get(
                 f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}/conflicts"
