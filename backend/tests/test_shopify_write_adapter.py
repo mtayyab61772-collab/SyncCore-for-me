@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from app.config import Settings
@@ -14,6 +16,7 @@ PRODUCT_ID = "gid://shopify/Product/123456789"
 class FakeShopifyConnector:
     def __init__(self, *, scopes=None, updated_at="2026-12-19T10:00:00Z"):
         self.scopes = scopes or ["read_products", "write_products"]
+        self.settings = SimpleNamespace(shopify_shop_domain="demo.myshopify.com")
         self.updated_at = updated_at
         self.product = {"title": "Old title", "vendor": "Old vendor", "descriptionHtml": "<p>Old</p>"}
         self.writes = []
