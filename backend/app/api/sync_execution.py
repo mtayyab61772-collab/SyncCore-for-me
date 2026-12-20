@@ -159,15 +159,38 @@ async def create_execution_attempt(
         and operation.entity_type == "product"
         and settings.shopify_write_enabled
     )
-    attempt_key = stable_attempt_key(
-        workspace_id=str(workspace_id), operation_id=str(operation_id),
-        authorization_id=str(authorization.id), idempotency_key=operation.idempotency_key,
-        mode=body.mode, adapter_enabled=adapter_enabled,
-    )
+    attempt_key_arguments = {
+        "workspace_id": str(workspace_id),
+        "operation_id": str(operation_id),
+        "authorization_id": str(authorization.id),
+        "idempotency_key": operation.idempotency_key,
+        "mode": body.mode,
+        "adapter_enabled": adapter_enabled,
+    }
+    attempt_key = stable_attempt_key(**attempt_key_arguments)
     existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
         WorkspaceSyncExecutionAttempt.workspace_id == workspace_id,
         WorkspaceSyncExecutionAttempt.attempt_key == attempt_key,
     ))
+    if (
+        existing is not None
+        and body.mode == "execute"
+        and target.provider == "shopify"
+        and existing.status in {"blocked", "failed"}
+        and (existing.result_json or {}).get("provider_write_performed") is False
+        and existing.authorization_id != authorization.id
+    ):
+        # A new two-person approval may retry only a terminal attempt that proves
+        # no provider mutation occurred. Unknown outcomes and any write result
+        # remain pinned to the original idempotency key and cannot be retried.
+        attempt_key = stable_attempt_key(
+            **attempt_key_arguments,
+            retry_generation=str(authorization.id),
+        )
+        existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
+            WorkspaceSyncExecutionAttempt.workspace_id == workspace_id,
+            WorkspaceSyncExecutionAttempt.attempt_key == attempt_key,
+        ))
     if existing is not None:
         return {"attempt": _attempt_view(existing), "replayed": True,
                 "message": "This execution attempt already exists. SyncCore will not dispatch a duplicate provider mutation."}
