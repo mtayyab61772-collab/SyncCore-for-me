@@ -1,4 +1,3 @@
-
 """Deterministic hashes and operation identity for Phase 5.3 safety checks."""
 
 from __future__ import annotations
@@ -18,6 +17,16 @@ def stable_hash(value: Any) -> str:
         default=str,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def build_target_snapshot_hash(*, provider: str, canonical_snapshot: Any, provider_version: str | None) -> str:
+    """Fingerprint canonical target data and, for Shopify, its provider version."""
+    if provider.strip().lower() == "shopify":
+        return stable_hash({
+            "canonical_snapshot": canonical_snapshot,
+            "provider_version": provider_version,
+        })
+    return stable_hash(canonical_snapshot)
 
 
 def _rule_fingerprint(rule: Any) -> dict[str, Any]:
