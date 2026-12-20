@@ -37,7 +37,7 @@ from app.services.destination_payloads import (
     hash_payload_preview,
 )
 from app.services.secret_store import SecretStoreError, get_secret_store
-from app.services.sync_safety import build_mapping_profile_hash, stable_hash
+from app.services.sync_safety import build_mapping_profile_hash, build_target_snapshot_hash, stable_hash
 from app.services.sync_planner import (
     build_product_sync_plan,
     build_workspace_mapping_rules,
@@ -375,20 +375,29 @@ async def create_destination_payload_previews(
     skipped_count = 0
     for index, plan_item in enumerate(plan["items"]):
         source_record, source_result, _ = source_mapped[index]
+        target_record = None
         target_result = None
         if plan_item["target_record_id"] is not None:
-            target_result = next(
+            target_match = next(
                 (
-                    mapped_result for target_record, mapped_result, _ in target_mapped
-                    if str(target_record.get("external_id") or target_record.get("Product") or target_record.get("Material") or target_record.get("id") or "") == str(plan_item["target_record_id"])
+                    (raw_record, mapped_result)
+                    for raw_record, mapped_result, _ in target_mapped
+                    if str(raw_record.get("external_id") or raw_record.get("Product") or raw_record.get("Material") or raw_record.get("id") or "") == str(plan_item["target_record_id"])
                 ),
                 None,
             )
+            if target_match is not None:
+                target_record, target_result = target_match
+        target_provider_version = None
+        if target_connection.provider == "shopify" and target_record is not None:
+            raw_version = target_record.get("updated_at")
+            target_provider_version = raw_version.strip() if isinstance(raw_version, str) else None
         eligible = (
             plan_item["identity_status"] == "matched_exact_sku"
             and source_result.status == "ready"
             and target_result is not None
             and target_result.status == "ready"
+            and (target_connection.provider != "shopify" or bool(target_provider_version))
         )
         if not eligible:
             skipped_count += 1
@@ -399,7 +408,13 @@ async def create_destination_payload_previews(
                 "candidate_status": "review_required",
                 "source_mapping_status": source_result.status,
                 "target_mapping_status": target_result.status if target_result is not None else None,
-                "issue_codes": plan_item["issue_codes"],
+                "issue_codes": sorted(set(
+                    plan_item["issue_codes"] + (
+                        ["SHOPIFY_TARGET_VERSION_UNAVAILABLE"]
+                        if target_connection.provider == "shopify" and not target_provider_version
+                        else []
+                    )
+                )),
             })
             continue
         canonical = source_result.canonical.model_dump(mode="python")
@@ -423,7 +438,12 @@ async def create_destination_payload_previews(
             "identity_status": plan_item["identity_status"],
             "action_candidate": "update_candidate",
             "source_snapshot_hash": stable_hash(source_result.canonical.model_dump(mode="json")),
-            "target_snapshot_hash": stable_hash(target_result.canonical.model_dump(mode="json")),
+            "target_snapshot_hash": build_target_snapshot_hash(
+                provider=target_connection.provider,
+                canonical_snapshot=target_result.canonical.model_dump(mode="json"),
+                provider_version=target_provider_version,
+            ),
+            "target_provider_version": target_provider_version,
             "payload_hash": stable_hash(payload_preview.get("payload") or {}),
             "profile_hash": profile_hash,
             "payload_preview": payload_preview,
