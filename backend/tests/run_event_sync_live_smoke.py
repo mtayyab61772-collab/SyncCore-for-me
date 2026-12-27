@@ -43,7 +43,7 @@ async def main():
             )
             target = IntegrationConnection(
                 workspace_id=workspace.id,
-                provider="woocommerce",
+                provider="example_ecommerce",
                 external_account_id=f"smoke-target-{unique}",
                 status="connected",
                 configuration_json={},

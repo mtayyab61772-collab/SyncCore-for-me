@@ -2,38 +2,36 @@
 
 ## Purpose
 
-SyncCore is a vendor-neutral business integration platform. Its central engine must not depend on a particular CRM, ERP, ecommerce provider, warehouse system, transport platform or accounting package.
+SyncCore is a vendor-neutral integration platform. Its central engine must not depend on a particular business application, vendor or API schema.
 
-A provider adapter is the boundary between one external product's API and SyncCore's shared connector contract. Provider-specific authentication, endpoint paths, pagination, webhook signatures, rate limits, error handling and field representations belong inside that adapter. Workspace isolation, credential ownership, mapping approvals, orchestration, idempotency, audit and execution policy belong to SyncCore.
+A connector plugin is the boundary between an external API and SyncCore's shared contracts. External authentication, endpoint paths, pagination, webhook signatures, rate limits, transport errors and data representations belong inside that plugin. Workspace isolation, credential ownership, canonical mapping, orchestration, idempotency, audit and execution policy belong to SyncCore.
 
-The SDK is the contract and registration foundation. It does not make every SaaS product connect automatically. A real provider still needs an adapter that implements and tests the APIs and authentication that product exposes.
+The SDK defines the integration contract; it does not automatically connect every SaaS product. An external system needs either a compatible Generic REST profile or a separately implemented and tested connector plugin.
 
 ## Shared contract
 
 backend/app/core/connector_contracts.py defines:
-
 - ConnectionContext: workspace ID, connection ID, provider key, external account ID, non-secret configuration and an opaque credential reference.
-- ConnectionCheck: authenticated connection result and granted scopes.
+- ConnectionCheck: remote account verification result and granted scopes.
 - ConnectorPage: bounded records, pagination cursor and metadata.
 - ReadConnector: minimum verify_connection() and fetch() contract.
-- SchemaDiscoveryConnector: optional provider schema discovery capability.
-- WebhookIngestionConnector: optional signature verification and normalized webhook parsing capability.
-- WriteConnector: optional upsert capability. Implementing it does not bypass SyncCore's execution authorizations or safety gates.
-- ConnectorEventEnvelope: shared event envelope for webhook and polling sources.
+- SchemaDiscoveryConnector: optional provider schema-discovery capability.
+- WebhookIngestionConnector: optional signature-verification and normalized webhook-parsing capability.
+- WriteConnector: optional destination-write protocol. Implementing it does not bypass execution authorization or safety gates.
+- ConnectorEventEnvelope: shared event shape for webhook and polling sources.
 
-A connector must return provider-neutral result types. It must not write credentials to logs, event envelopes, schema snapshots or audit metadata.
+A connector returns provider-neutral results. It must never place credentials in logs, event envelopes, schema snapshots or audit metadata.
 
 ## Plugin registration
 
 backend/app/core/connector_sdk.py defines:
-
 - ConnectorManifest: provider key, display name, category, semantic version, supported entities, authentication methods and declared capabilities.
 - ConnectorPluginRegistry: explicit registration of trusted connector factories.
-- A per-connection creation method that verifies provider identity and multi-account safety, then passes an immutable copy of server-resolved credentials to the factory.
+- Per-connection construction that verifies provider identity and multi-account safety, then passes an immutable credential mapping resolved by the server.
 
-Plugins are registered by application code at startup. SyncCore does not import arbitrary Python modules, execute uploaded code or trust provider names submitted by a client.
+Plugins are registered by trusted application code at startup. SyncCore does not import arbitrary Python modules, execute uploaded code or trust a provider name submitted by a client.
 
-Example shape:
+Example manifest:
 
     manifest = ConnectorManifest(
         provider="example_crm",
@@ -47,102 +45,56 @@ Example shape:
     )
     registry.register(manifest, build_example_crm_connector)
 
-The factory receives a ConnectionContext and a read-only mapping of credentials that were resolved on the server after workspace membership and connection ownership checks.
+The factory receives a ConnectionContext and server-resolved workspace credentials only after membership and connection ownership checks.
 
 ## Shared event envelope
 
-ConnectorEventEnvelope provides a normalized transport shape independent of source vendor:
+ConnectorEventEnvelope provides normalized transport fields independent of an external system: workspace and connection identity, provider and canonical entity type, external record identity and provider event identity, event type, source and schema version, occurrence and receive timestamps, trace ID, canonical payload and deterministic workspace-scoped idempotency key.
 
-- workspace and connection identity
-- provider and entity type
-- external record identity
-- provider event identity and event type
-- source version and schema version
-- event occurrence and receive timestamps
-- trace ID
-- canonical payload and a deterministic workspace-scoped idempotency key
-
-Provider-only data that does not map to a canonical concept can be retained under an extensions object. Provider credentials, authorization headers and transport secrets must never be included.
-
-The envelope is not a substitute for canonical business models. Product, customer, order, invoice, inventory, shipment and other entity schemas still need versioned field definitions and approved mapping rules.
+Non-canonical source information can be retained under an extensions object. Credentials, authorization headers and transport secrets must never be included.
 
 ## Capability declarations
 
-Capabilities are explicit. A provider can support read without write, polling without webhooks, or schema discovery without bulk export. The registry must not infer write support from read support.
+Capabilities are explicit. A connector may support reads without writes, polling without webhooks, or schema discovery without bulk export. Read capability never implies write admission.
 
-Current supported capability identifiers are:
+Capability identifiers include read, schema_discovery, webhook_ingestion, polling, write, bulk_read, idempotent_write, source_version and optimistic_concurrency.
 
-- read
-- schema_discovery
-- webhook_ingestion
-- polling
-- write
-- bulk_read
-- idempotent_write
-- source_version
+A connector may only be shown as ready for capabilities it implements and has passed contract tests for.
 
-A connector may only be shown as production-ready for the capabilities it implements and has passed contract tests for.
-
-## Security requirements for adapter authors
+## Security requirements
 
 1. Resolve secrets only through SyncCore's server-side credential resolver and configured secret store.
-2. Keep credentials out of ConnectionContext.configuration; configuration is non-secret.
-3. Verify that the authenticated remote account matches the workspace connection that was requested.
-4. Respect workspace, entity and operation scopes.
-5. Set bounded request/page sizes and provider-aware rate limits.
-6. Use verified webhook signatures and replay protection when webhooks are supported.
-7. Treat provider IDs as provider-specific. Never equate IDs across systems without an approved semantic mapping.
-8. Do not enable writes until the provider supports the required preflight, idempotency, version/conflict checks and read-back reconciliation.
-9. Do not retry uncertain write outcomes blindly. Use an explicit reconciliation-required state.
-10. Add tests using mocked providers and, where possible, authorized provider sandbox accounts.
+2. Keep credentials out of ConnectionContext.configuration; that object is non-secret.
+3. Verify that the authenticated remote account matches the selected workspace connection.
+4. Enforce workspace, entity and operation scopes.
+5. Bound request size, page size, concurrency and provider rate.
+6. Verify webhook signatures and replay identity when webhooks are supported.
+7. Treat external record IDs as local to their source system. Never match IDs across systems without an approved semantic identity rule.
+8. Do not enable writes until provider schema, tenant binding, idempotency, atomic version/conflict checks and read-back reconciliation are qualified.
+9. Never blindly retry an unknown write outcome. Persist a reconciliation-required state.
+10. Test with mocked APIs and, where available, authorized sandbox accounts.
 
-## Contract test expectations
+## Conformance tests
 
-Each adapter must test:
+Each plugin should test credentials, remote account identity, bounded pagination, provider errors and rate limits, schema discovery, event signature/replay handling, canonical normalization, source-version behavior and destination-write safety where applicable.
 
-- valid and invalid credentials
-- remote account identity mismatch
-- bounded pagination and cursor behavior
-- provider errors, rate limits and timeouts
-- schema discovery and schema version changes
-- webhook signature failure and duplicate delivery, where supported
-- canonical normalization of representative records
-- source-version / conflict behavior, where supported
-- destination field allow-lists, write authorization and read-back, where writes are implemented
+The SDK test suite covers manifest validation, duplicate registration, provider-context isolation, immutable credentials, shared protocol conformance and event-envelope validation/idempotency.
 
-The SDK tests currently exercise manifest validation, duplicate registration, provider-context isolation, immutable credentials, plugin contract conformance and event-envelope validation/idempotency.
+## Current bundled connector scope
 
-## Current adapter status (active code scope, verified 26 December 2026)
-
-| Adapter | Current code status | Scope |
+| Connector | Code status | Scope |
 |---|---|---|
-| Generic REST | Implemented, read-only | Workspace credentials, operator-approved exact HTTPS host, configured entity paths, bounded JSON reads and schema discovery |
-| WooCommerce | Workspace adapter, read-only | Products and orders; bounded REST reads and schema discovery |
-| ERPNext | Workspace adapter, read-only | Allowlisted DocTypes; bounded GET reads and schema discovery |
-| HubSpot | Workspace adapter, read-only | Contacts and companies; bounded CRM reads and schema discovery |
-| Salesforce | Workspace adapter, read-only | Contacts and companies; bounded REST reads and schema discovery |
-| Zoho Inventory | Partial client | Not fully integrated into the workspace connector SDK |
-| BigCommerce | Planned | No active workspace adapter |
+| Generic REST | Bundled; read-only | Workspace credentials, operator-approved HTTPS hosts, configured relative entity paths, bounded JSON reads and schema discovery |
+| Additional application connectors | Not bundled | Must be independently implemented and registered as trusted SDK plugins |
 
-Only adapters registered by trusted application code can be created through the workspace SDK. A provider catalog entry does not by itself prove that a provider is connectable or production-qualified. Read support never implies write support.
+Generic REST is registered only when SYNCCORE_GENERIC_REST_ALLOWED_HOSTS contains exact approved public DNS hostnames. It supports bearer tokens, API-key headers, HTTP Basic and OAuth2 client-credentials tokens acquired from a relative token path on the same approved host. OAuth2 credentials are resolved from the workspace secret store; access tokens are short-lived in-memory cache entries. Authorization-code and refresh-token grants are not implemented.
 
-The current workspace adapter factories construct Generic REST, WooCommerce, ERPNext, HubSpot and Salesforce through the same ConnectorPluginRegistry and ReadConnector contract. Provider-specific HTTP details remain inside each adapter; workspace authorization, credential resolution, canonical mapping, routing and orchestration remain shared.
+Requests are read-only GETs, bounded to 100 records and 5 MiB per response, use limit/offset paging, block redirects, disable environment proxy inheritance and reject non-public DNS resolutions. Token responses are bounded to 64 KiB. These application checks do not replace production egress firewall rules.
 
-Generic REST is registered only when the operator sets SYNCCORE_GENERIC_REST_ALLOWED_HOSTS to exact approved public DNS hostnames. Its workspace configuration declares relative entity paths and a response-array key. It supports static bearer tokens, API-key headers, HTTP Basic, and OAuth2 client-credentials tokens acquired from a relative token path on the same approved host. OAuth2 client credentials are resolved from the workspace secret store; access tokens are short-lived in-memory cache entries. Authorization-code and refresh-token grants are not implemented. Requests remain read-only GETs, bounded to 100 records and 5 MiB per response, use limit/offset paging, block redirects, disable environment proxies, and reject DNS resolutions containing non-public addresses. Token responses are bounded to 64 KiB. These application checks do not replace production outbound egress firewall rules.
+Generic REST schema discovery stores field names, observed types, schema hash/version and sample count, not record values or secrets.
 
-The Generic REST schema-discovery route resolves credentials from the selected workspace connection and persists a sanitized SemanticSchemaSnapshot linked to that connection. It stores field names, observed types, schema hash/version and sample count, not record values or secrets.
+## Current limitations and extension path
 
-The workspace admission API rejects partial and planned providers unless they are marked implemented/read_only, multi-account ready and configured for workspace_connection mode. Generic REST additionally requires the operator host allowlist and a registered SDK plugin. An incomplete catalog entry cannot be registered as a usable workspace connection.
+The current application startup registers the Generic REST baseline only. The SDK has an explicit trusted plugin registration API, but an external package discovery/install mechanism is not yet implemented. External plugins are therefore not automatically available until trusted application startup code registers their manifests and factories.
 
-## Next implementation sequence
-
-1. Complete Phase 5.36: maintain a deterministic in-memory sandbox connector and reusable provider-neutral conformance suite. New adapters should reuse this suite before being considered qualified.
-2. Expand the protocol/configuration-driven connector layer where standard REST, GraphQL, OAuth, webhook or polling behavior can be described without provider-specific code.
-3. Add a dedicated adapter only when a vendor's API, authentication, pagination, event or data contract cannot safely be expressed through the generic protocol/configuration layer.
-4. Generalize canonical entities and schema/mapping versioning beyond Product v1, including customer, order, invoice, inventory and shipment contracts.
-5. Make workspace connection creation, schema discovery, routing and sync UI consume registered manifests rather than hard-coded provider switches.
-6. Add durable scheduled polling, webhook subscriptions, queue routing and explicit one-way/two-way flow policies per declared capability.
-7. Add end-to-end tests between independent adapters, including failure recovery, ordering, conflict handling and reconciliation.
-8. Validate production PostgreSQL, managed secret manager/KMS, queue durability, monitoring, deployment, network egress restrictions and backup/restore operations.
-
-This document describes the adapter architecture and actual implementation boundaries; it is not a declaration that every listed adapter is production-ready.
+The next extension work is to add that controlled plugin loading mechanism and qualify each connector separately. No external vendor is part of the bundled core, and no connector catalog entry should imply that a system is connectable before its plugin is installed, configured and verified.

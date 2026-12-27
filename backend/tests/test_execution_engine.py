@@ -27,7 +27,7 @@ def test_dry_run_never_calls_provider_or_writes_data():
 
 def test_live_execution_fails_closed_without_verified_write_adapter():
     result = build_attempt_result(
-        mode="execute", provider="woocommerce", operation_id="operation-1",
+        mode="execute", provider="example_ecommerce", operation_id="operation-1",
         idempotency_key="a" * 64, payload_hash="b" * 64,
     )
     assert result["status"] == "blocked"

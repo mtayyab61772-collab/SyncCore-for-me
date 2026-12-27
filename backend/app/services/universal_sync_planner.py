@@ -28,11 +28,7 @@ def _value_at_path(payload: dict[str, Any], path: str) -> Any:
 
 
 def _record_id(record: dict[str, Any]) -> str | None:
-    for key in (
-        "external_id", "id", "Id", "name", "Product", "Material", "BusinessPartner",
-        "SalesOrder", "PurchaseOrder", "DeliveryDocument", "BillingDocument",
-        "PaymentDocument", "employee_number",
-    ):
+    for key in ("external_id", "record_id", "id", "key"):
         value = record.get(key)
         if value is not None and str(value).strip():
             return str(value).strip()[:255]

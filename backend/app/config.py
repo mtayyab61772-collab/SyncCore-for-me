@@ -27,12 +27,6 @@ class Settings(BaseSettings):
     secret_encryption_key: str | None = None
 
 
-    zoho_accounts_base_url: str = "https://accounts.zoho.eu"
-    zoho_api_base_url: str = "https://www.zohoapis.eu/inventory/v1"
-    zoho_client_id: str | None = None
-    zoho_client_secret: str | None = None
-    zoho_refresh_token: str | None = None
-    zoho_organization_id: str | None = None
 
     request_timeout_seconds: float = 30.0
 
@@ -52,10 +46,6 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
-
-    @property
-    def zoho_is_configured(self) -> bool:
-        return all([self.zoho_client_id, self.zoho_client_secret, self.zoho_refresh_token, self.zoho_organization_id])
 
 
 @lru_cache

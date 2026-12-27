@@ -50,8 +50,8 @@ async def test_workspace_sync_history_is_not_visible_across_workspaces():
             external_account_id="a.example.com",
         )
         target = IntegrationConnection(
-            workspace_id=workspace_a.id, provider="woocommerce",
-            external_account_id="target-woocommerce",
+            workspace_id=workspace_a.id, provider="example_ecommerce",
+            external_account_id="target-example_ecommerce",
         )
         session.add_all([source, target])
         await session.flush()
@@ -60,7 +60,7 @@ async def test_workspace_sync_history_is_not_visible_across_workspaces():
             source_connection_id=source.id,
             target_connection_id=target.id,
             source_provider="generic_rest",
-            target_provider="woocommerce",
+            target_provider="example_ecommerce",
             entity_type="product",
             mode="preview_only",
             status="needs_review",
@@ -110,7 +110,7 @@ async def test_workspace_sync_history_is_not_visible_across_workspaces():
 
 
 @pytest.mark.asyncio
-async def test_workspace_sync_plan_supports_hubspot_to_erpnext_contact_as_review_only(monkeypatch):
+async def test_workspace_sync_plan_supports_example_crm_source_to_example_erp_contact_as_review_only(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -123,19 +123,19 @@ async def test_workspace_sync_plan_supports_hubspot_to_erpnext_contact_as_review
         await session.flush()
         source = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="hubspot",
+            provider="example_crm_source",
             external_account_id="123456789",
             credential_ref="synccore://universal/source",
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
             sync_enabled=False,
         )
         target = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="erpnext",
+            provider="example_erp",
             external_account_id="erp.example.com",
             configuration_json={"base_url": "https://erp.example.com"},
             credential_ref="synccore://universal/target",
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
             sync_enabled=False,
         )
         session.add_all([
@@ -149,49 +149,49 @@ async def test_workspace_sync_plan_supports_hubspot_to_erpnext_contact_as_review
                 status="active",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="hubspot", entity_type="contact",
+                workspace_id=workspace.id, provider="example_crm_source", entity_type="contact",
                 source_path="properties.email", concept_id="contact.email",
                 transforms_json=["trim", "lowercase"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="hubspot", entity_type="contact",
+                workspace_id=workspace.id, provider="example_crm_source", entity_type="contact",
                 source_path="properties.firstname", concept_id="contact.first_name",
                 transforms_json=["trim"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="hubspot", entity_type="contact",
+                workspace_id=workspace.id, provider="example_crm_source", entity_type="contact",
                 source_path="properties.lastname", concept_id="contact.last_name",
                 transforms_json=["trim"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="erpnext", entity_type="contact",
+                workspace_id=workspace.id, provider="example_erp", entity_type="contact",
                 source_path="email_id", concept_id="contact.email",
                 transforms_json=["trim", "lowercase"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="erpnext", entity_type="contact",
+                workspace_id=workspace.id, provider="example_erp", entity_type="contact",
                 source_path="first_name", concept_id="contact.first_name",
                 transforms_json=["trim"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
             SemanticMappingRuleRecord(
-                workspace_id=workspace.id, provider="erpnext", entity_type="contact",
+                workspace_id=workspace.id, provider="example_erp", entity_type="contact",
                 source_path="last_name", concept_id="contact.last_name",
                 transforms_json=["trim"], approved=True,
                 approval_status="approved", version=1, description="",
                 created_by="universal-owner", approved_by="universal-owner",
             ),
         ])
-        await secret_store.put("synccore://universal/source", {"private_app_token": "hubspot-token"})
+        await secret_store.put("synccore://universal/source", {"private_app_token": "example_crm_source-token"})
         await secret_store.put("synccore://universal/target", {"api_key": "erp-key", "api_secret": "erp-secret"})
         await session.commit()
         workspace_id = workspace.id
@@ -222,7 +222,7 @@ async def test_workspace_sync_plan_supports_hubspot_to_erpnext_contact_as_review
         else:
             assert entity_type == "contact"
             records = [{
-                "name": "CRM-CONTACT-1",
+                "external_id": "CRM-CONTACT-1",
                 "email_id": "ada@example.com",
                 "first_name": "Ada",
                 "last_name": "Lovelace",

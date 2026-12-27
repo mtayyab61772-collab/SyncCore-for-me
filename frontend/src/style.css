@@ -111,7 +111,6 @@ button { cursor: pointer; }
 .integration-card { background: linear-gradient(145deg,rgba(18,45,55,.88),rgba(13,34,43,.9)); border: 1px solid var(--line); border-radius: 10px; padding: 15px; }
 .integration-card-top { display: flex; justify-content: space-between; align-items: center; }
 .integration-brand { width: 37px; height: 37px; display: grid; place-items: center; border-radius: 10px; color: #65d9c5; background: rgba(80,214,189,.1); }
-.integration-brand.zoho_inventory { color: #e0a47b; background: rgba(222,149,97,.12); }
 .icon-button { display: grid; place-items: center; border: 0; background: transparent; color: #819ba1; padding: 5px; border-radius: 6px; }
 .icon-button:hover { background: rgba(255,255,255,.06); color: #d9eeee; }
 .integration-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-top: 12px; }

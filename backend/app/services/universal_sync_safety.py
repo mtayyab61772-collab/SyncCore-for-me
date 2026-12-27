@@ -16,15 +16,8 @@ from app.services.universal_destination_payloads import (
 from app.services.universal_sync_planner import build_universal_sync_plan
 
 
-_RECORD_ID_KEYS = (
-    "external_id", "id", "Id", "name", "Product", "Material", "BusinessPartner",
-    "SalesOrder", "PurchaseOrder", "DeliveryDocument", "BillingDocument",
-    "PaymentDocument", "employee_number",
-)
-_PROVIDER_VERSION_KEYS = (
-    "updatedAt", "updated_at", "date_modified_gmt", "date_modified",
-    "LastChangeDateTime", "LastModifiedDate", "last_modified", "modified", "hs_lastmodifieddate", "version", "Version",
-)
+_RECORD_ID_KEYS = ("external_id", "record_id", "id", "key")
+_PROVIDER_VERSION_KEYS = ("updated_at", "updatedAt", "modified", "version")
 
 
 def _record_id(record: dict[str, Any]) -> str | None:
@@ -53,8 +46,6 @@ def _provider_version(record: dict[str, Any] | None) -> str | None:
 def _sample_complete(provider: str, response: dict[str, Any]) -> bool:
     data = response.get("data") or {}
     if "has_more" in data:
-        return not bool(data.get("has_more"))
-    if provider == "woocommerce":
         return not bool(data.get("has_more"))
     # A provider that does not expose an explicit terminal-page indicator is
     # never assumed to have returned a complete sample.

@@ -38,7 +38,7 @@ Provide an authenticated workspace UI for managing the workspace-aware source an
 
 ## Current limitations
 
-- The UI supports only the workspace-aware source and destination providers adapters currently implemented by the backend. Zoho remains outside this milestone.
+- The UI supports only the workspace-aware source and destination providers adapters currently implemented by the backend. partial inventory connector remains outside this milestone.
 - destination provider connection setup is pinned to the shared read-only public sandbox; customer destination provider tenant URLs and customer OAuth are not enabled.
 - Login, JWT issuance, OAuth authorization-code flows, token refresh and user invitation management are not implemented by this page.
 - The data explorer is bounded and does not provide a full pagination workflow in this milestone.

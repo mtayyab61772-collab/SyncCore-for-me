@@ -5,7 +5,7 @@ Date: 12 December 2026
 ## Goal
 
 Start evolving the existing SyncCore application without replacing its
-working source provider, destination ERP, Zoho, FastAPI, RabbitMQ, PostgreSQL, or React
+working source provider, destination ERP, partial inventory connector, FastAPI, RabbitMQ, PostgreSQL, or React
 components.
 
 This phase establishes the first shared contracts for workspace-owned
@@ -59,7 +59,7 @@ idempotency, and audit behavior are implemented.
   APIs are exposed; this increment does not yet provide data isolation.
 - The new workspace and connection models are schema foundations only;
   they are not yet exposed as create/update API endpoints.
-- Existing source provider, destination provider, and Zoho clients still use their current
+- Existing source provider, destination provider, and partial inventory connector clients still use their current
   application-level settings. They have not yet been migrated to
   ConnectionContext.
 - destination provider public sandbox writes remain disabled.

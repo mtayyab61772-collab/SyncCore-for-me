@@ -27,7 +27,7 @@ from app.services.secret_store import SecretStoreError, get_secret_store
 from app.semantic_mapping.entity_catalog import DEFAULT_ENTITY_REGISTRY
 from app.services.sync_planner import build_product_sync_plan, build_workspace_mapping_rules
 from app.services.universal_sync_planner import build_universal_sync_plan
-from app.services.provider_entity_capabilities import UNIVERSAL_SYNC_READ_MAP
+from app.services.provider_entity_capabilities import connection_supports_sync_read
 from app.services.workspace_connectors import (
     WorkspaceConnectorError,
     build_workspace_connector,
@@ -208,8 +208,8 @@ async def create_sync_plan(
     except KeyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
-    source_read_type = UNIVERSAL_SYNC_READ_MAP.get(source_connection.provider, {}).get(entity_type)
-    target_read_type = UNIVERSAL_SYNC_READ_MAP.get(target_connection.provider, {}).get(entity_type)
+    source_read_type = entity_type if connection_supports_sync_read(source_connection, entity_type) else None
+    target_read_type = entity_type if connection_supports_sync_read(target_connection, entity_type) else None
     if source_read_type is None:
         raise HTTPException(
             status_code=409,

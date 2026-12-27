@@ -8,6 +8,7 @@ type RouteConnection = {
   display_name: string | null;
   external_account_id: string;
   status: string;
+  configured_entities?: string[];
 };
 type SyncRoute = {
   id: string;
@@ -53,16 +54,6 @@ type Props = {
 };
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
-const providerEntities: Record<string, string[]> = {
-  woocommerce: ["product", "sales_order"],
-  erpnext: [
-    "product", "contact", "company", "customer", "supplier", "address",
-    "location", "warehouse", "inventory_balance", "sales_order",
-    "purchase_order", "shipment", "invoice", "payment", "employee",
-  ],
-  hubspot: ["contact", "company"],
-  salesforce: ["contact", "company"],
-};
 const entityLabel = (value: string) => value.replaceAll("_", " ");
 
 function safeError(payload: AnyRecord, fallback: string) {
@@ -87,15 +78,15 @@ export default function EventSyncRoutes({ workspaceId, token, connections, canMa
   const [error, setError] = useState("");
 
   const eligibleConnections = useMemo(
-    () => connections.filter((item) => item.status === "connected" && providerEntities[item.provider]),
+    () => connections.filter((item) => item.status === "connected" && (item.configured_entities?.length || 0) > 0),
     [connections],
   );
   const selectedSource = eligibleConnections.find((item) => item.id === sourceId);
   const selectedTarget = eligibleConnections.find((item) => item.id === targetId);
   const commonEntities = useMemo(() => {
     if (!selectedSource || !selectedTarget) return [];
-    const sourceEntities = new Set(providerEntities[selectedSource.provider] || []);
-    return (providerEntities[selectedTarget.provider] || []).filter((entity) => sourceEntities.has(entity));
+    const sourceEntities = new Set(selectedSource.configured_entities || []);
+    return (selectedTarget.configured_entities || []).filter((entity) => sourceEntities.has(entity));
   }, [selectedSource, selectedTarget]);
   useEffect(() => {
     if (!commonEntities.includes(entityType)) setEntityType(commonEntities[0] || "");
@@ -287,14 +278,14 @@ export default function EventSyncRoutes({ workspaceId, token, connections, canMa
         </label>
       </div>
       <div className="wc-form-footer">
-        <p className="muted-copy">Shared entity: {commonEntities.length ? commonEntities.map(entityLabel).join(", ") : "select two providers"} · preview only.</p>
+        <p className="muted-copy">Shared entity: {commonEntities.length ? commonEntities.map(entityLabel).join(", ") : "select two API connections"} · preview only.</p>
         <button className="button button-primary" onClick={() => void createRoute()} disabled={!canManage || busy !== "" || !sourceId || !targetId || sourceId === targetId || !commonEntities.includes(entityType)}>
           {busy === "route" ? <LoaderCircle className="spin" size={15} /> : <Route size={15} />} Create preview route
         </button>
       </div>
       {!canManage && <div className="wc-note"><ShieldCheck size={15} /> Workspace owner or admin permission is required to create or enable routes.</div>}
-      {eligibleConnections.length < 2 && <div className="wc-note"><AlertCircle size={15} /> At least two verified connections from providers with supported read capabilities are required before a route can be configured.</div>}
-      {sourceId && targetId && !commonEntities.length && <div className="wc-note"><AlertCircle size={15} /> These providers do not currently share a supported canonical entity for event planning.</div>}
+      {eligibleConnections.length < 2 && <div className="wc-note"><AlertCircle size={15} /> At least two verified API connections with configured entities are required before a route can be configured.</div>}
+      {sourceId && targetId && !commonEntities.length && <div className="wc-note"><AlertCircle size={15} /> These API connections do not currently share a configured entity for event planning.</div>}
 
       <div className="event-sync-subsection">
         <div className="wc-result-heading">

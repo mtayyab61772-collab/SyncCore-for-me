@@ -57,7 +57,7 @@ Keep this environment file and the secret directory outside Git. Restrict filesy
 ## Important operational boundaries
 
 - Encrypted storage is implemented, but provider-specific OAuth authorization, token refresh, live connection verification and automatic credential rotation are not implemented in this milestone.
-- Current source provider, destination provider and Zoho connector clients still use their existing application-level configuration. They have not yet been refactored to obtain credentials from each workspace's IntegrationConnection.credential_ref.
+- Current source provider, destination provider and partial inventory connector connector clients still use their existing application-level configuration. They have not yet been refactored to obtain credentials from each workspace's IntegrationConnection.credential_ref.
 - The credential resolver is implemented and tested as the boundary that connector adapters must call in the next integration milestone.
 - sync_enabled remains false. Storing credentials does not establish that a provider connection is valid and does not trigger synchronization.
 - A successful test against the local encrypted-file backend does not certify the deployment filesystem, key management or production PostgreSQL configuration.

@@ -34,7 +34,7 @@ Phase 5.15 introduced deterministic universal canonical-to-destination staging p
 - This is persistent preview history, not a provider execution capability.
 - The target schema remains workspace-supplied and unverified against a live provider API.
 - Existing event-to-sync routes and trigger planning remain Product v1-only.
-- Existing provider coverage remains limited to source provider, destination provider read-only sandbox, Generic REST GET-only, and partial Zoho support.
+- Existing provider coverage remains limited to source provider, destination provider read-only sandbox, Generic REST GET-only, and partial partial inventory connector support.
 - Production-grade provider-specific source/destination adapters, live schema discovery, broader entity event routing, and provider contract end-to-end tests remain unfinished.
 - No customer business-system write was performed.
 - No Git commit or push was performed; all pre-existing uncommitted changes were retained.

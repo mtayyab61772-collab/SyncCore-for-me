@@ -19,7 +19,7 @@ async def test_target_lock_reuses_row_for_same_record_and_separates_other_record
             await session.flush()
             target = IntegrationConnection(
                 workspace_id=workspace.id,
-                provider="woocommerce",
+                provider="example_ecommerce",
                 external_account_id="store.example.com",
                 status="connected",
             )

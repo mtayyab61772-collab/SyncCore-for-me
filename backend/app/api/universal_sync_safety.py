@@ -28,7 +28,7 @@ from app.models import (
     WorkspaceSyncRun,
 )
 from app.services.credential_resolver import resolve_connection_credentials
-from app.services.provider_entity_capabilities import UNIVERSAL_SYNC_READ_MAP
+from app.services.provider_entity_capabilities import connection_supports_sync_read
 from app.services.secret_store import SecretStoreError, get_secret_store
 from app.services.sync_safety import build_operation_keys
 from app.services.universal_sync_safety import build_universal_safety_candidates
@@ -66,8 +66,8 @@ async def _active_member(
     return member
 
 
-def _read_entity(provider: str, entity_type: str) -> str:
-    return UNIVERSAL_SYNC_READ_MAP.get(provider, {}).get(entity_type, "")
+def _read_entity(connection: IntegrationConnection, entity_type: str) -> str:
+    return entity_type if connection_supports_sync_read(connection, entity_type) else ""
 
 
 def _records(response: dict[str, Any]) -> list[dict[str, Any]]:
@@ -172,8 +172,8 @@ async def create_universal_sync_safety_check(
         raise HTTPException(status_code=409, detail="Both original workspace connections must remain verified and unchanged.")
 
     entity_type = run.entity_type.strip().lower()
-    source_entity = _read_entity(source_connection.provider, entity_type)
-    target_entity = _read_entity(target_connection.provider, entity_type)
+    source_entity = _read_entity(source_connection, entity_type)
+    target_entity = _read_entity(target_connection, entity_type)
     if not source_entity or not target_entity:
         raise HTTPException(
             status_code=409,

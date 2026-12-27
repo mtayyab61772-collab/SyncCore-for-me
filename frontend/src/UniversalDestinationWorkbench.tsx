@@ -21,12 +21,12 @@ const TRANSFORMS = ["trim", "normalize_whitespace", "uppercase", "lowercase", "t
 const CONTACT_SAMPLE = {
   entity_type: "contact",
   schema_version: "1.0.0",
-  source: { provider: "example_crm", record_id: "contact-001" },
+  source: { provider: "generic_rest", record_id: "contact-001" },
   identifiers: {},
   attributes: { first_name: "Ada", last_name: "Lovelace", email: "ada@example.com", phone: "+1-555-0100" },
 };
 const CONTACT_TARGET_SCHEMA = {
-  contract_id: "example_crm.contact.v1",
+  contract_id: "generic_rest.contact.preview.v1",
   version: "1.0.0",
   entity_type: "contact",
   fields: {
@@ -46,7 +46,7 @@ function payloadError(payload: AnyRecord, fallback: string) {
 export default function UniversalDestinationWorkbench({ workspaceId, token, canManage }: Props) {
   const [catalog, setCatalog] = useState<EntityDefinition[]>([]);
   const [entityType, setEntityType] = useState("contact");
-  const [provider, setProvider] = useState("example_crm_target");
+  const [provider, setProvider] = useState("generic_rest");
   const [canonicalText, setCanonicalText] = useState(JSON.stringify(CONTACT_SAMPLE, null, 2));
   const [schemaText, setSchemaText] = useState(JSON.stringify(CONTACT_TARGET_SCHEMA, null, 2));
   const [rules, setRules] = useState<DestinationRule[]>([]);

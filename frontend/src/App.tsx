@@ -59,7 +59,7 @@ export default function App() {
   const [semanticToken, setSemanticToken] = useState("");
   const [semanticWorkspaces, setSemanticWorkspaces] = useState<AnyRecord[]>([]);
   const [semanticWorkspaceId, setSemanticWorkspaceId] = useState("");
-  const [semanticProvider, setSemanticProvider] = useState("woocommerce");
+  const [semanticProvider, setSemanticProvider] = useState("generic_rest");
   const [semanticConcepts, setSemanticConcepts] = useState<AnyRecord[]>([]);
   const [semanticSchemas, setSemanticSchemas] = useState<AnyRecord[]>([]);
   const [semanticRules, setSemanticRules] = useState<AnyRecord[]>([]);
@@ -275,12 +275,12 @@ export default function App() {
       <h2>Connect business systems.<br /><em>Move data with confidence.</em></h2>
       <p>SyncCore is designed to connect the CRM, ERP, commerce, warehouse and other systems a business uses through reusable provider adapters and one consistent integration engine.</p>
       <button className="button button-primary" onClick={() => setView("integrations")}>Explore integrations <ChevronRight size={16} /></button>
-    </div><div className="welcome-visual" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><Command size={27} /></div><div className="orbit-node node-shop"><Boxes size={19} /></div><div className="orbit-node node-erp"><Database size={19} /></div><div className="orbit-node node-stock"><Boxes size={19} /></div></div></section>
+    </div><div className="welcome-visual" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><Command size={27} /></div><div className="orbit-node node-api"><Boxes size={19} /></div><div className="orbit-node node-core"><Database size={19} /></div><div className="orbit-node node-data"><Boxes size={19} /></div></div></section>
     <section className="metric-grid">
-      <Metric label="Connector definitions" value={connectorCatalog.length} note="Provider systems catalogued" icon={Layers3} />
+      <Metric label="Connector definitions" value={connectorCatalog.length} note="Connector runtimes available" icon={Layers3} />
       <Metric label="Implemented adapters" value={connectorCatalog.filter((item) => ["implemented", "read_only"].includes(item.implementation_status)).length} note="Code readiness; live access varies" icon={Link2} />
       <Metric label="Configured integrations" value={integrations.filter((item) => Boolean(item.configured)).length} note="Environment credentials, not workspace account count" icon={ShieldCheck} />
-      <Metric label="Planned / partial adapters" value={connectorCatalog.filter((item) => ["planned", "partial"].includes(item.implementation_status)).length} note="Provider implementation remains" icon={Boxes} />
+      <Metric label="Planned / partial adapters" value={connectorCatalog.filter((item) => ["planned", "partial"].includes(item.implementation_status)).length} note="Connector implementation remains" icon={Boxes} />
     </section>
     <section className="section-block"><div className="section-heading"><div><div className="eyebrow">CONNECTED SYSTEMS</div><h2>Integration health</h2></div><button className="text-button" onClick={() => setView("integrations")}>View all <ChevronRight size={15} /></button></div><div className="integration-grid">{integrations.map(renderIntegration)}</div></section>
     <section className="section-block bottom-grid">
@@ -319,7 +319,7 @@ export default function App() {
           </tr>)}</tbody>
         </table>
       </div>
-      <div className="connection-message">The catalog separates working connectors from partial and planned integrations. Planned entries are not currently connectable; existing connectors have not yet been migrated to workspace-specific credentials.</div>
+      <div className="connection-message">The catalog describes the connector runtimes installed in this deployment. Additional protocols and application APIs are supported through trusted plugins implementing the universal connector SDK.</div>
     </section>
     <section className="panel-card data-panel">
       <div className="table-toolbar">
@@ -392,7 +392,7 @@ export default function App() {
           <label className="semantic-field semantic-provider-field">
             <span>Provider key</span>
             <input value={semanticProvider} onChange={(event) => setSemanticProvider(event.target.value.trim().toLowerCase())}
-              placeholder="e.g. woocommerce, erpnext, crm_x" />
+              placeholder="e.g. generic_rest or an installed connector key" />
           </label>
         </div>
         <div className="semantic-metrics">

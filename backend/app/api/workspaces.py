@@ -26,10 +26,6 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
-from app.connectors.woocommerce_workspace import WooCommerceError, validate_woocommerce_base_url
-from app.connectors.erpnext_workspace import ERPNextError, validate_erpnext_base_url
-from app.connectors.hubspot_workspace import HubSpotError, validate_hubspot_portal_id
-from app.connectors.salesforce_workspace import SalesforceError, validate_salesforce_instance_url
 from app.services.credential_resolver import resolve_connection_credentials
 from app.services.event_bus import event_kind
 from app.services.event_outbox import enqueue_event
@@ -221,61 +217,6 @@ async def create_connection(workspace_id: UUID, body: ConnectionCreate,
                 "workspace-isolated adapter for connection management."
             ),
         )
-    if body.provider == "woocommerce":
-        try:
-            _, expected_host = validate_woocommerce_base_url(body.configuration.get("base_url"))
-        except WooCommerceError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if body.external_account_id.strip().lower() != expected_host:
-            raise HTTPException(
-                status_code=422,
-                detail="WooCommerce external_account_id must match the store base_url hostname.",
-            )
-        if body.auth_type not in {None, "consumer_key_secret"}:
-            raise HTTPException(
-                status_code=422,
-                detail="WooCommerce authentication must use its consumer key and secret.",
-            )
-    if body.provider == "erpnext":
-        try:
-            _, expected_host = validate_erpnext_base_url(body.configuration.get("base_url"))
-        except ERPNextError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if body.external_account_id.strip().lower() != expected_host:
-            raise HTTPException(
-                status_code=422,
-                detail="ERPNext external_account_id must match the site base_url hostname.",
-            )
-        if body.auth_type not in {None, "api_key_secret"}:
-            raise HTTPException(
-                status_code=422,
-                detail="ERPNext authentication must use an API key and API secret.",
-            )
-    if body.provider == "hubspot":
-        try:
-            validate_hubspot_portal_id(body.external_account_id)
-        except HubSpotError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if body.auth_type not in {None, "private_app_token"}:
-            raise HTTPException(
-                status_code=422,
-                detail="HubSpot authentication must use a private-app access token.",
-            )
-    if body.provider == "salesforce":
-        try:
-            _, expected_host = validate_salesforce_instance_url(body.configuration.get("instance_url"))
-        except SalesforceError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from None
-        if body.external_account_id.strip().lower() != expected_host:
-            raise HTTPException(
-                status_code=422,
-                detail="Salesforce external_account_id must match the instance_url hostname.",
-            )
-        if body.auth_type not in {None, "access_token"}:
-            raise HTTPException(
-                status_code=422,
-                detail="Salesforce authentication must use a pre-issued OAuth access token.",
-            )
     if body.provider == "generic_rest":
         try:
             base_url, endpoints, response_key = validate_generic_rest_configuration(
@@ -635,20 +576,6 @@ async def store_connection_credentials(
         key: secret.get_secret_value()
         for key, secret in body.credentials.items()
     }
-    if connection.provider in {"woocommerce", "hubspot"} and "webhook_secret" not in secret_values and previous_ref:
-        # The webhook secret is optional on first setup. On later credential
-        # rotations, preserve it unless an explicit replacement is supplied.
-        try:
-            previous_values = await secret_store.get(previous_ref)
-        except SecretNotFound:
-            previous_values = {}
-        except (SecretStoreError, OSError, ValueError):
-            raise HTTPException(
-                status_code=503,
-                detail=f"Existing {connection.provider} credentials could not be read safely for rotation.",
-            ) from None
-        if previous_values.get("webhook_secret"):
-            secret_values["webhook_secret"] = previous_values["webhook_secret"]
     try:
         await secret_store.put(new_ref, secret_values)
     except (SecretStoreError, OSError, ValueError):
@@ -856,19 +783,6 @@ async def read_workspace_connection_data(
         raise HTTPException(status_code=404, detail="Integration connection not found.")
     if connection.status != "connected":
         raise HTTPException(status_code=409, detail="Verify this connection successfully before reading provider data.")
-    cursor_supported = (
-(connection.provider == "woocommerce" and entity_type in {"product", "products", "order", "orders"})
-        or (connection.provider == "erpnext" and entity_type in {
-            "product", "contact", "company", "customer", "supplier", "address",
-            "location", "warehouse", "inventory_balance", "sales_order",
-            "purchase_order", "shipment", "invoice", "payment", "employee",
-        })
-        or (connection.provider == "hubspot" and entity_type in {"contact", "company"})
-        or (connection.provider == "salesforce" and entity_type in {"contact", "company"})
-    )
-    if cursor and not cursor_supported:
-        raise HTTPException(status_code=422, detail="Cursor pagination is not supported for this provider/entity combination.")
-
     credentials = await resolve_connection_credentials(
         workspace_id=workspace_id,
         connection_id=connection_id,
@@ -906,11 +820,6 @@ async def discover_workspace_connection_schema(
     )
     if connection is None:
         raise HTTPException(status_code=404, detail="Integration connection not found.")
-    if connection.provider not in {"generic_rest", "woocommerce", "erpnext", "hubspot", "salesforce"}:
-        raise HTTPException(
-            status_code=409,
-            detail="Workspace schema discovery currently supports Generic REST, WooCommerce, ERPNext, HubSpot and Salesforce connections.",
-        )
     if connection.status != "connected":
         raise HTTPException(
             status_code=409,
@@ -938,7 +847,7 @@ async def discover_workspace_connection_schema(
 
     try:
         schema = await connector.discover_schema(entity_type, connector.context)
-    except (GenericRestError, WooCommerceError, ERPNextError, HubSpotError, SalesforceError, WorkspaceConnectorError) as exc:
+    except (GenericRestError, WorkspaceConnectorError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
 
     required = {"schema_version", "schema_hash", "field_count", "sample_count", "fields"}

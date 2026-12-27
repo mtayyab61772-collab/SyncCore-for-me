@@ -70,9 +70,9 @@ def _connection(provider="example_crm"):
 def test_read_only_workspace_provider_cannot_be_resolved_as_writer():
     from app.config import Settings
 
-    connection = _connection(provider="woocommerce")
+    connection = _connection(provider="example_ecommerce")
     settings = Settings(generic_rest_allowed_hosts_csv="")
-    with pytest.raises(WorkspaceConnectorError, match="no qualified destination writer"):
+    with pytest.raises(WorkspaceConnectorError, match="No qualified destination writer"):
         build_workspace_destination_connector(connection, {}, entity_type="product", settings=settings)
 
 

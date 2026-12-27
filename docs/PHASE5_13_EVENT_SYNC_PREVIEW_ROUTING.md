@@ -26,7 +26,7 @@ Connect the normalized workspace event pipeline to SyncCore's existing synchroni
 - Route endpoints currently admit source provider and destination ERP workspace connections only, and both ends must remain verified/connected. The shared destination provider public sandbox is read-only.
 - An event is used as a signal to request the existing bounded catalogue plan; the event payload is not directly treated as a complete source-of-truth record and is not transformed into a destination request body.
 - A trigger is not approval to execute a write. A read-only plan remains subject to destination payload validation, fresh safety checks, two-person authorization and the existing controlled execution gate.
-- Generic REST, Zoho partial support and other CRM/ERP/WMS/SCM/TMS connectors are not silently promoted to write-capable by this phase.
+- Generic REST, partial inventory connector partial support and other CRM/ERP/WMS/SCM/TMS connectors are not silently promoted to write-capable by this phase.
 - No external customer business records are created, updated or deleted.
 
 ## Verification

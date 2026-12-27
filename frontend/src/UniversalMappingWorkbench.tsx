@@ -52,7 +52,7 @@ function errorText(payload: AnyRecord, fallback: string) {
 export default function UniversalMappingWorkbench({ workspaceId, token, canManage }: Props) {
   const [catalog, setCatalog] = useState<EntityDefinition[]>([]);
   const [entityType, setEntityType] = useState("contact");
-  const [provider, setProvider] = useState("example_crm");
+  const [provider, setProvider] = useState("generic_rest");
   const [sourceRecordId, setSourceRecordId] = useState("");
   const [sourceRecord, setSourceRecord] = useState(JSON.stringify({
     FirstName: "Ada",

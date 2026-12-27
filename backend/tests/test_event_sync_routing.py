@@ -29,27 +29,27 @@ async def test_matching_product_event_creates_one_idempotent_preview_trigger(mon
         await session.flush()
         source = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="woocommerce",
+            provider="example_ecommerce",
             external_account_id="source-store",
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="erpnext",
+            provider="example_erp",
             external_account_id="target-tenant",
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         session.add_all([source, target])
         await session.flush()
         event = IntegrationEvent(
             event_key="workspace-event-1",
             event_type="product.updated",
-            source="woocommerce",
+            source="example_ecommerce",
             entity_id="product-1",
             payload={"event_type": "product.updated"},
             workspace_id=workspace.id,
             connection_id=source.id,
-            provider="woocommerce",
+            provider="example_ecommerce",
             entity_type="product",
             external_record_id="product-1",
         )
@@ -100,24 +100,24 @@ async def test_event_sync_trigger_fails_closed_for_wrong_workspace_entity_or_dis
         session.add_all([workspace, other])
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="woocommerce",
-            external_account_id="source", status="connected",
+            workspace_id=workspace.id, provider="example_ecommerce",
+            external_account_id="source", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
-            workspace_id=workspace.id, provider="woocommerce",
+            workspace_id=workspace.id, provider="example_ecommerce",
             external_account_id="target", status="pending",
         )
         foreign_source = IntegrationConnection(
-            workspace_id=other.id, provider="woocommerce",
-            external_account_id="foreign-source", status="connected",
+            workspace_id=other.id, provider="example_ecommerce",
+            external_account_id="foreign-source", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         session.add_all([source, target, foreign_source])
         await session.flush()
         event = IntegrationEvent(
             event_key="workspace-event-2", event_type="product.updated",
-            source="woocommerce", entity_id="p2", payload={},
+            source="example_ecommerce", entity_id="p2", payload={},
             workspace_id=workspace.id, connection_id=source.id,
-            provider="woocommerce", entity_type="product", external_record_id="p2",
+            provider="example_ecommerce", entity_type="product", external_record_id="p2",
         )
         route = WorkspaceEventSyncRoute(
             workspace_id=workspace.id, source_connection_id=source.id,
@@ -152,7 +152,7 @@ async def test_event_sync_trigger_fails_closed_for_wrong_workspace_entity_or_dis
 
 
 @pytest.mark.asyncio
-async def test_matching_contact_event_creates_hubspot_to_erpnext_preview_trigger(monkeypatch):
+async def test_matching_contact_event_creates_example_crm_source_to_example_erp_preview_trigger(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -164,20 +164,20 @@ async def test_matching_contact_event_creates_hubspot_to_erpnext_preview_trigger
         session.add(workspace)
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="hubspot",
-            external_account_id="hubspot-portal", status="connected",
+            workspace_id=workspace.id, provider="example_crm_source",
+            external_account_id="example_crm_source-portal", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
-            workspace_id=workspace.id, provider="erpnext",
-            external_account_id="erp.example.com", status="connected",
+            workspace_id=workspace.id, provider="example_erp",
+            external_account_id="erp.example.com", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         session.add_all([source, target])
         await session.flush()
         event = IntegrationEvent(
             event_key="universal-contact-event-1", event_type="contact.updated",
-            source="hubspot", entity_id="hs-contact-1", payload={},
+            source="example_crm_source", entity_id="hs-contact-1", payload={},
             workspace_id=workspace.id, connection_id=source.id,
-            provider="hubspot", entity_type="contact", external_record_id="hs-contact-1",
+            provider="example_crm_source", entity_type="contact", external_record_id="hs-contact-1",
         )
         route = WorkspaceEventSyncRoute(
             workspace_id=workspace.id, source_connection_id=source.id,
@@ -220,20 +220,20 @@ async def test_universal_event_routing_rejects_provider_entity_mismatch(monkeypa
         session.add(workspace)
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="hubspot",
-            external_account_id="hubspot-portal", status="connected",
+            workspace_id=workspace.id, provider="example_crm_source",
+            external_account_id="example_crm_source-portal", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
-            workspace_id=workspace.id, provider="woocommerce",
-            external_account_id="generic.example.com", status="connected",
+            workspace_id=workspace.id, provider="example_ecommerce",
+            external_account_id="generic.example.com", status="connected", capabilities_json={"sdk_entities": ["product"], "sdk_capabilities": ["read"]},
         )
         session.add_all([source, target])
         await session.flush()
         event = IntegrationEvent(
             event_key="unsupported-contact-event", event_type="contact.updated",
-            source="hubspot", entity_id="hs-contact-2", payload={},
+            source="example_crm_source", entity_id="hs-contact-2", payload={},
             workspace_id=workspace.id, connection_id=source.id,
-            provider="hubspot", entity_type="contact", external_record_id="hs-contact-2",
+            provider="example_crm_source", entity_type="contact", external_record_id="hs-contact-2",
         )
         route = WorkspaceEventSyncRoute(
             workspace_id=workspace.id, source_connection_id=source.id,

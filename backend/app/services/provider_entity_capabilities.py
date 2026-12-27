@@ -1,46 +1,43 @@
-"""Single source of truth for read-only workspace sync planning capabilities.
 
-These are connector read paths available to bounded sync planning. They do
-not imply provider write support, a complete API implementation for all
-provider fields, or live tenant qualification.
-"""
+"""Provider-neutral connector capability helpers and write-admission policy."""
+from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
 import json
+from typing import Iterable
 
 
-UNIVERSAL_SYNC_READ_MAP: dict[str, dict[str, str]] = {
-    "woocommerce": {"product": "product", "sales_order": "order"},
-    "erpnext": {
-        key: key for key in (
-            "product", "contact", "company", "customer", "supplier", "address",
-            "location", "warehouse", "inventory_balance", "sales_order",
-            "purchase_order", "shipment", "invoice", "payment", "employee",
+def connection_supports_sync_read(connection, entity_type: str) -> bool:
+    """Check the workspace connection's saved SDK capability snapshot."""
+    capability_snapshot = connection.capabilities_json or {}
+    if not isinstance(capability_snapshot, dict):
+        return False
+
+    sdk_capabilities = set(capability_snapshot.get("sdk_capabilities") or [])
+    sdk_entities = set(capability_snapshot.get("sdk_entities") or [])
+
+    # Generic REST has a configured entity set per workspace connection.
+    if connection.provider == "generic_rest":
+        configuration = connection.configuration_json or {}
+        configured = configuration.get("entities") if isinstance(configuration, dict) else None
+        return (
+            "read" in sdk_capabilities
+            and isinstance(configured, dict)
+            and entity_type in configured
         )
-    },
-    "hubspot": {"contact": "contact", "company": "company"},
-    "salesforce": {"contact": "contact", "company": "company"},
-}
+
+    return "read" in sdk_capabilities and entity_type in sdk_entities
 
 
-def supports_sync_read(provider: str, entity_type: str) -> bool:
-    """Return whether one workspace connector exposes a planning read path."""
-    return entity_type in UNIVERSAL_SYNC_READ_MAP.get(provider, {})
-
-
-def common_sync_entities(source_provider: str, target_provider: str) -> tuple[str, ...]:
-    """Return sorted canonical entities readable by both selected providers."""
-    source = set(UNIVERSAL_SYNC_READ_MAP.get(source_provider, {}))
-    target = set(UNIVERSAL_SYNC_READ_MAP.get(target_provider, {}))
-    return tuple(sorted(source.intersection(target)))
-
+def common_sync_entities(source_entities: Iterable[str], target_entities: Iterable[str]) -> tuple[str, ...]:
+    """Return the sorted overlap of two connector-declared entity sets."""
+    return tuple(sorted(set(source_entities).intersection(target_entities)))
 
 
 @dataclass(frozen=True, slots=True)
 class DestinationWriteCapability:
     """Explicit provider/entity admission state; adapter presence alone is insufficient."""
-
     provider: str
     entity_type: str
     adapter_available: bool = False
@@ -90,16 +87,10 @@ class DestinationWriteCapability:
         return None
 
 
-
-
-# Destination adapters are registered only after provider-neutral qualification.
 _DESTINATION_WRITE_CAPABILITIES: dict[tuple[str, str], DestinationWriteCapability] = {}
 
 
-def destination_write_capability(
-    provider: str, entity_type: str
-) -> DestinationWriteCapability:
-    """Return fail-closed write admission for one normalized provider/entity pair."""
+def destination_write_capability(provider: str, entity_type: str) -> DestinationWriteCapability:
     key = (str(provider).strip().lower(), str(entity_type).strip().lower())
     return _DESTINATION_WRITE_CAPABILITIES.get(
         key,
@@ -108,5 +99,4 @@ def destination_write_capability(
 
 
 def supports_destination_write(provider: str, entity_type: str) -> bool:
-    """True only after adapter, provider schema, tenant and operator gates all pass."""
     return destination_write_capability(provider, entity_type).admitted

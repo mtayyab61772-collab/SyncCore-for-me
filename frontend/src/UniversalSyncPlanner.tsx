@@ -8,6 +8,7 @@ type Connection = {
   display_name: string | null;
   external_account_id: string;
   status: string;
+  configured_entities?: string[];
 };
 
 type Props = {
@@ -17,19 +18,6 @@ type Props = {
 };
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
-
-// Keep this UI capability matrix aligned with
-// app.services.provider_entity_capabilities.UNIVERSAL_SYNC_READ_MAP.
-const providerEntities: Record<string, string[]> = {
-  woocommerce: ["product", "sales_order"],
-  erpnext: [
-    "product", "contact", "company", "customer", "supplier", "address",
-    "location", "warehouse", "inventory_balance", "sales_order",
-    "purchase_order", "shipment", "invoice", "payment", "employee",
-  ],
-  hubspot: ["contact", "company"],
-  salesforce: ["contact", "company"],
-};
 
 const entityLabels: Record<string, string> = {
   product: "Product",
@@ -61,24 +49,24 @@ function safeError(payload: AnyRecord, fallback: string) {
 function buildExampleTargetSchema(provider: string, entityType: string) {
   const fieldsByEntity: Record<string, Record<string, { type: string; required?: boolean }>> = {
     contact: {
-      email_id: { type: "email", required: true },
-      first_name: { type: "string", required: true },
-      last_name: { type: "string" },
+      email: { type: "email", required: true },
+      given_name: { type: "string", required: true },
+      family_name: { type: "string" },
     },
     company: {
-      company_name: { type: "string", required: true },
+      name: { type: "string", required: true },
       domain: { type: "string" },
     },
     product: {
-      item_code: { type: "string" },
-      item_name: { type: "string", required: true },
+      sku: { type: "string" },
+      name: { type: "string", required: true },
     },
     sales_order: {
-      order_number: { type: "string", required: true },
+      reference: { type: "string", required: true },
       status: { type: "string" },
     },
     purchase_order: {
-      order_number: { type: "string", required: true },
+      reference: { type: "string", required: true },
       status: { type: "string" },
     },
     invoice: {
@@ -107,12 +95,12 @@ export default function UniversalSyncPlanner({ workspaceId, token, connections }
   const [result, setResult] = useState<AnyRecord | null>(null);
   const [safetyResult, setSafetyResult] = useState<AnyRecord | null>(null);
   const [targetSchemaText, setTargetSchemaText] = useState(
-    JSON.stringify(buildExampleTargetSchema("erpnext", "contact"), null, 2),
+    JSON.stringify(buildExampleTargetSchema("generic_rest", "contact"), null, 2),
   );
   const [history, setHistory] = useState<AnyRecord[]>([]);
 
   const eligible = useMemo(
-    () => connections.filter((item) => item.status === "connected"),
+    () => connections.filter((item) => item.status === "connected" && (item.configured_entities?.length || 0) > 0),
     [connections],
   );
   const sourceOptions = useMemo(
@@ -127,8 +115,8 @@ export default function UniversalSyncPlanner({ workspaceId, token, connections }
   const target = eligible.find((item) => item.id === targetId);
   const commonEntities = useMemo(() => {
     if (!source || !target) return [];
-    const sourceEntities = providerEntities[source.provider] || [];
-    const targetEntities = new Set(providerEntities[target.provider] || []);
+    const sourceEntities = source.configured_entities || [];
+    const targetEntities = new Set(target.configured_entities || []);
     return sourceEntities.filter((entity) => targetEntities.has(entity));
   }, [source, target]);
 
@@ -352,13 +340,13 @@ export default function UniversalSyncPlanner({ workspaceId, token, connections }
       {source && target && commonEntities.length === 0 && (
         <div className="wc-note">
           <AlertCircle size={15} />
-          These providers have no shared canonical entity currently enabled for read-only planning.
+          These API connections have no shared configured entity currently enabled for read-only planning.
         </div>
       )}
       {source && target && commonEntities.length > 0 && (
         <div className="wc-note">
           <CheckCircle2 size={15} />
-          {commonEntities.length} shared entity type(s) are available for {source.provider} → {target.provider}.
+          {commonEntities.length} shared configured entity type(s) are available between the selected API connections.
           Create and approve source and target mapping rules before expecting usable canonical records.
         </div>
       )}

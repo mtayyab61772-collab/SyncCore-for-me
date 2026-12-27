@@ -34,7 +34,7 @@ The migration creates only the new tables and is non-destructive on downgrade. I
 - destination and source providers source access remains read-only.
 - Discovery is sample-based rather than a complete vendor metadata/introspection implementation.
 
-Only providers with working adapters are available for discovery. NetSuite is not represented as a live connector.
+Only providers with working adapters are available for discovery. external ERP application is not represented as a live connector.
 
 ## API reference
 

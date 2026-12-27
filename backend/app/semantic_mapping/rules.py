@@ -60,53 +60,7 @@ class MappingRule(BaseModel):
         return value
 
 
-DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
-    MappingRule(
-        rule_id="netsuite-item-id-v1", provider="netsuite",
-        source_path="Item ID", concept_id="product.identifier.netsuite_item_id",
-        transforms=("trim",), approved=True,
-        description="Preserve NetSuite's item record identifier.",
-    ),
-    MappingRule(
-        rule_id="netsuite-display-name-v1", provider="netsuite",
-        source_path="Display Name", concept_id="product.name",
-        transforms=("trim", "normalize_whitespace"), approved=True,
-    ),
-    MappingRule(
-        rule_id="netsuite-location-quantity-review-v1", provider="netsuite",
-        source_path="Location Quantity", concept_id="inventory.on_hand.value",
-        transforms=("to_decimal",), approved=False,
-        description="Requires confirmation of quantity type, location and unit.",
-    ),
-    MappingRule(
-        rule_id="netsuite-sales-price-review-v1", provider="netsuite",
-        source_path="Sales Price", concept_id="pricing.sales.amount",
-        transforms=("to_decimal",), approved=False,
-        description="Requires currency, price level and effective-date context.",
-    ),
-
-    # WooCommerce REST product DTOs. Price values stay unmapped by default:
-    # Woo price fields need currency/tax/price-list context before canonical use.
-    MappingRule(
-        rule_id="woocommerce-product-name-v1", provider="woocommerce",
-        source_path="name", concept_id="product.name",
-        transforms=("trim", "normalize_whitespace"), approved=True,
-        description="WooCommerce product display name.",
-    ),
-    MappingRule(
-        rule_id="woocommerce-product-sku-v1", provider="woocommerce",
-        source_path="sku", concept_id="product.sku",
-        transforms=("trim",), approved=True,
-        description="WooCommerce product SKU; used only as an exact identity candidate.",
-    ),
-    MappingRule(
-        rule_id="woocommerce-product-description-v1", provider="woocommerce",
-        source_path="description", concept_id="product.description",
-        transforms=("trim",), approved=True,
-        description="WooCommerce product description; HTML content is treated as text for staging.",
-    ),
- )
-
+DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = ()
 
 def get_default_product_rules(provider: str) -> tuple[MappingRule, ...]:
     normalized = provider.strip().lower()

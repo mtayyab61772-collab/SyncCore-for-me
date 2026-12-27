@@ -26,7 +26,7 @@ from app.services.secret_store import InMemorySecretStore
 
 
 TARGET_SCHEMA = {
-    "contract_id": "erpnext.Contact.v1",
+    "contract_id": "example_erp.Contact.v1",
     "version": "1.0.0",
     "entity_type": "contact",
     "fields": {
@@ -51,20 +51,20 @@ async def test_universal_safety_check_persists_snapshot_bound_review_only_operat
         await session.flush()
         source = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="hubspot",
+            provider="example_crm_source",
             external_account_id="12345678",
             credential_ref="synccore://safety/source",
             configuration_json={},
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
             sync_enabled=False,
         )
         target = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="erpnext",
+            provider="example_erp",
             external_account_id="erp.example.com",
             credential_ref="synccore://safety/target",
             configuration_json={"base_url": "https://erp.example.com"},
-            status="connected",
+            status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
             sync_enabled=False,
         )
         member = WorkspaceMember(
@@ -78,8 +78,8 @@ async def test_universal_safety_check_persists_snapshot_bound_review_only_operat
             workspace_id=workspace.id,
             source_connection_id=source.id,
             target_connection_id=target.id,
-            source_provider="hubspot",
-            target_provider="erpnext",
+            source_provider="example_crm_source",
+            target_provider="example_erp",
             entity_type="contact",
             mode="preview_only",
             status="needs_review",
@@ -95,12 +95,12 @@ async def test_universal_safety_check_persists_snapshot_bound_review_only_operat
         await session.flush()
 
         semantic_rules = [
-            ("hubspot", "properties.email", "contact.email"),
-            ("hubspot", "properties.firstname", "contact.first_name"),
-            ("hubspot", "properties.lastname", "contact.last_name"),
-            ("erpnext", "email_id", "contact.email"),
-            ("erpnext", "first_name", "contact.first_name"),
-            ("erpnext", "last_name", "contact.last_name"),
+            ("example_crm_source", "properties.email", "contact.email"),
+            ("example_crm_source", "properties.firstname", "contact.first_name"),
+            ("example_crm_source", "properties.lastname", "contact.last_name"),
+            ("example_erp", "email_id", "contact.email"),
+            ("example_erp", "first_name", "contact.first_name"),
+            ("example_erp", "last_name", "contact.last_name"),
         ]
         for provider, source_path, concept_id in semantic_rules:
             session.add(SemanticMappingRuleRecord(
@@ -126,7 +126,7 @@ async def test_universal_safety_check_persists_snapshot_bound_review_only_operat
         for canonical_path, target_path in destination_rules:
             session.add(DestinationMappingRule(
                 workspace_id=workspace.id,
-                provider="erpnext",
+                provider="example_erp",
                 entity_type="contact",
                 canonical_path=canonical_path,
                 target_path=target_path,
@@ -175,7 +175,7 @@ async def test_universal_safety_check_persists_snapshot_bound_review_only_operat
             }]
         else:
             records = [{
-                "name": "CRM-CONTACT-1",
+                "external_id": "CRM-CONTACT-1",
                 "email_id": "ada@example.com",
                 "first_name": "Ada",
                 "last_name": "Lovelace",
@@ -302,12 +302,12 @@ async def test_universal_safety_check_rejects_unsupported_provider_entity_pair(m
         session.add(workspace)
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="hubspot",
-            external_account_id="12345678", status="connected",
+            workspace_id=workspace.id, provider="example_crm_source",
+            external_account_id="12345678", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
             workspace_id=workspace.id, provider="generic_rest",
-            external_account_id="unsupported.api.example", status="connected",
+            external_account_id="unsupported.api.example", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         member = WorkspaceMember(
             workspace_id=workspace.id, identity_provider="test-issuer",
@@ -319,7 +319,7 @@ async def test_universal_safety_check_rejects_unsupported_provider_entity_pair(m
             workspace_id=workspace.id,
             source_connection_id=source.id,
             target_connection_id=target.id,
-            source_provider="hubspot",
+            source_provider="example_crm_source",
             target_provider="generic_rest",
             entity_type="contact",
             mode="preview_only",

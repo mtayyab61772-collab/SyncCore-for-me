@@ -61,8 +61,8 @@ The Workspace Connections screen now includes the Universal Entity Mapping workb
 ## Deliberate scope limits
 
 - A canonical entity catalog is not a connector implementation. A listed entity does not imply a provider can read or write it.
-- Current production workspace adapters are still limited to source and destination providers read-only (plus Generic REST read-only when an operator allowlists a host; Zoho remains partial).
-- No Salesforce, HubSpot, NetSuite, Dynamics, ERPNext, WooCommerce, BigCommerce, WMS, SCM or TMS production adapters were silently enabled by this milestone.
+- Current production workspace adapters are still limited to source and destination providers read-only (plus Generic REST read-only when an operator allowlists a host; partial inventory connector remains partial).
+- No external CRM connector, external CRM connector, external ERP application, external business application, external ERP connector, external commerce connector, external commerce application, WMS, SCM or TMS production adapters were silently enabled by this milestone.
 - Universal event-to-record synchronization and write execution for all entities are not yet available.
 - No automatic identity matching or provider business-record writes were enabled.
 - destination provider's shared public sandbox remains read-only.

@@ -56,7 +56,7 @@ def _fields(spec: str) -> tuple[CanonicalField, ...]:
 
 
 _PRODUCT_PATHS = {
-    "identifier_netsuite_item_id": "identifiers.netsuite_item_id",
+    "identifier_external_item_id": "identifiers.external_item_id",
     "on_hand_quantity": "inventory.on_hand.value",
     "on_hand_unit": "inventory.on_hand.unit",
     "location_id": "inventory.on_hand.location_id",
@@ -74,7 +74,7 @@ def _product_fields() -> tuple[CanonicalField, ...]:
         ("name", "string", True, False, False),
         ("description", "string", False, False, False),
         ("sku", "string", False, True, False),
-        ("identifier_netsuite_item_id", "string", False, True, False),
+        ("identifier_external_item_id", "string", False, True, False),
         ("on_hand_quantity", "decimal", False, False, False),
         ("on_hand_unit", "string", False, False, False),
         ("location_id", "string", False, False, False),
@@ -145,7 +145,7 @@ class _EntityField(CanonicalField):
                 "name": "product.name",
                 "description": "product.description",
                 "sku": "product.sku",
-                "identifier_netsuite_item_id": "product.identifier.netsuite_item_id",
+                "identifier_external_item_id": "product.identifier.external_item_id",
                 "on_hand_quantity": "inventory.on_hand.value",
                 "on_hand_unit": "inventory.on_hand.unit",
                 "location_id": "inventory.on_hand.location_id",

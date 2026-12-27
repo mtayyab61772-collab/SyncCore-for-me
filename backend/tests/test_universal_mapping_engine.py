@@ -40,7 +40,7 @@ def test_canonical_catalog_contains_cross_domain_entities_and_versioned_fields()
 def test_universal_engine_maps_crm_contact_with_explicit_approved_rules():
     mapper = UniversalSemanticMappingEngine()
     result = mapper.map_record(
-        provider="salesforce",
+        provider="example_crm_target",
         entity_type="contact",
         source_record={
             "Id": "003xx",
@@ -51,21 +51,21 @@ def test_universal_engine_maps_crm_contact_with_explicit_approved_rules():
         },
         source_record_id="003xx",
         rules=[
-            rule("salesforce", "contact", "FirstName", "contact.first_name", ("trim",)),
-            rule("salesforce", "contact", "LastName", "contact.last_name", ("trim",)),
-            rule("salesforce", "contact", "Email", "contact.email", ("trim", "lowercase")),
-            rule("salesforce", "contact", "Title", "contact.job_title", ("trim",)),
+            rule("example_crm_target", "contact", "FirstName", "contact.first_name", ("trim",)),
+            rule("example_crm_target", "contact", "LastName", "contact.last_name", ("trim",)),
+            rule("example_crm_target", "contact", "Email", "contact.email", ("trim", "lowercase")),
+            rule("example_crm_target", "contact", "Title", "contact.job_title", ("trim",)),
         ],
     )
     assert result.status == "ready"
-    assert result.canonical["source"] == {"provider": "salesforce", "record_id": "003xx"}
+    assert result.canonical["source"] == {"provider": "example_crm_target", "record_id": "003xx"}
     assert result.canonical["attributes"]["first_name"] == "Ada"
     assert result.canonical["attributes"]["email"] == "ada@example.com"
     assert result.applied_rule_ids == [
-        "salesforce-contact-FirstName",
-        "salesforce-contact-LastName",
-        "salesforce-contact-Email",
-        "salesforce-contact-Title",
+        "example_crm_target-contact-FirstName",
+        "example_crm_target-contact-LastName",
+        "example_crm_target-contact-Email",
+        "example_crm_target-contact-Title",
     ]
     assert result.identity_candidates == ["email"]
     assert result.identity_policy == "explicit_review_only"
@@ -180,7 +180,7 @@ def test_universal_engine_preserves_vendor_neutral_product_v1_paths():
     from app.semantic_mapping.rules import get_default_product_rules
 
     result = UniversalSemanticMappingEngine().map_record(
-        provider="woocommerce",
+        provider="example_ecommerce",
         entity_type="product",
         source_record={
             "id": 1001,
@@ -188,7 +188,10 @@ def test_universal_engine_preserves_vendor_neutral_product_v1_paths():
             "sku": "SKU-1001",
         },
         source_record_id="1001",
-        rules=get_default_product_rules("woocommerce"),
+        rules=[
+            rule("example_ecommerce", "product", "name", "product.name", ("trim",)),
+            rule("example_ecommerce", "product", "sku", "product.sku", ("trim",)),
+        ],
     )
     assert result.status == "ready"
     assert result.canonical["product"]["name"] == "Universal Widget"

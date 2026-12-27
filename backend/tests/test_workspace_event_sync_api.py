@@ -33,12 +33,12 @@ async def test_event_sync_route_admin_controls_and_trigger_plan_replay(monkeypat
         session.add(workspace)
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="woocommerce",
-            external_account_id="source-shop", status="connected",
+            workspace_id=workspace.id, provider="example_ecommerce",
+            external_account_id="source-shop", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
-            workspace_id=workspace.id, provider="woocommerce",
-            external_account_id="target-woocommerce", status="connected",
+            workspace_id=workspace.id, provider="example_ecommerce",
+            external_account_id="target-example_ecommerce", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         member = WorkspaceMember(
             workspace_id=workspace.id, identity_provider="issuer",
@@ -48,17 +48,17 @@ async def test_event_sync_route_admin_controls_and_trigger_plan_replay(monkeypat
         await session.flush()
         event = IntegrationEvent(
             event_key="preview-route-event", event_type="product.updated",
-            source="woocommerce", entity_id="product-9", payload={},
+            source="example_ecommerce", entity_id="product-9", payload={},
             workspace_id=workspace.id, connection_id=source.id,
-            provider="woocommerce", entity_type="product", external_record_id="product-9",
+            provider="example_ecommerce", entity_type="product", external_record_id="product-9",
         )
         session.add(event)
         run = WorkspaceSyncRun(
             workspace_id=workspace.id,
             source_connection_id=source.id,
             target_connection_id=target.id,
-            source_provider="woocommerce",
-            target_provider="erpnext",
+            source_provider="example_ecommerce",
+            target_provider="example_erp",
             correlation_id=uuid4().hex,
             requested_by="owner",
         )
@@ -180,12 +180,12 @@ async def test_contact_event_route_uses_universal_contact_sync_plan(monkeypatch)
         session.add(workspace)
         await session.flush()
         source = IntegrationConnection(
-            workspace_id=workspace.id, provider="hubspot",
-            external_account_id="portal-100", status="connected",
+            workspace_id=workspace.id, provider="example_crm_source",
+            external_account_id="portal-100", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         target = IntegrationConnection(
-            workspace_id=workspace.id, provider="erpnext",
-            external_account_id="erp.example.com", status="connected",
+            workspace_id=workspace.id, provider="example_erp",
+            external_account_id="erp.example.com", status="connected", capabilities_json={"sdk_entities": ["product", "contact", "company"], "sdk_capabilities": ["read"]},
         )
         member = WorkspaceMember(
             workspace_id=workspace.id, identity_provider="issuer",
@@ -262,14 +262,14 @@ async def test_contact_event_route_uses_universal_contact_sync_plan(monkeypatch)
 
             async with factory() as session:
                 event = IntegrationEvent(
-                    event_key="hubspot-contact-event",
+                    event_key="example_crm_source-contact-event",
                     event_type="contact.updated",
-                    source="hubspot",
+                    source="example_crm_source",
                     entity_id="hs-contact-10",
                     payload={},
                     workspace_id=workspace_id,
                     connection_id=source_id,
-                    provider="hubspot",
+                    provider="example_crm_source",
                     entity_type="contact",
                     external_record_id="hs-contact-10",
                 )
@@ -277,8 +277,8 @@ async def test_contact_event_route_uses_universal_contact_sync_plan(monkeypatch)
                     workspace_id=workspace_id,
                     source_connection_id=source_id,
                     target_connection_id=target_id,
-                    source_provider="hubspot",
-                    target_provider="erpnext",
+                    source_provider="example_crm_source",
+                    target_provider="example_erp",
                     correlation_id=uuid4().hex,
                     requested_by="owner",
                 )

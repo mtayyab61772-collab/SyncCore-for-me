@@ -5,42 +5,20 @@ from app.core.connector_registry import (
 )
 
 
-def test_default_registry_distinguishes_implemented_and_planned_connectors():
+def test_default_catalog_contains_only_the_neutral_generic_rest_runtime():
     registry = get_connector_registry()
-
-    assert registry.get("zoho_inventory").implementation_status == "partial"
-    assert registry.get("woocommerce").implementation_status == "read_only"
-    assert registry.get("woocommerce").supported_entities == ("product", "order")
-    assert registry.get("erpnext").implementation_status == "read_only"
-    assert registry.get("erpnext").supported_entities == (
-        "product", "contact", "company", "customer", "supplier", "address",
-        "location", "warehouse", "inventory_balance", "sales_order",
-        "purchase_order", "shipment", "invoice", "payment", "employee",
-    )
-    assert registry.get("hubspot").implementation_status == "read_only"
-    assert registry.get("hubspot").supported_entities == ("contact", "company")
-    assert registry.get("salesforce").implementation_status == "read_only"
-    assert registry.get("salesforce").supported_entities == ("contact", "company")
+    items = registry.list()
+    assert [item.provider for item in items] == ["generic_rest"]
+    definition = registry.get("generic_rest")
+    assert definition.implementation_status == "implemented"
+    assert definition.multi_account_ready is True
+    assert definition.supported_operations == ("read", "schema_discovery")
 
 
-def test_workspace_integrated_connectors_are_multi_account_ready():
+def test_catalog_can_filter_by_category():
     registry = get_connector_registry()
-
-    assert registry.get("zoho_inventory").multi_account_ready is False
-    assert registry.get("woocommerce").multi_account_ready is True
-    assert registry.get("erpnext").multi_account_ready is True
-    assert registry.get("hubspot").multi_account_ready is True
-    assert registry.get("salesforce").multi_account_ready is True
-
-
-def test_registry_can_filter_by_category_and_hide_planned_connectors():
-    registry = get_connector_registry()
-
-    erp_connectors = registry.list(category="erp")
-    assert {item.provider for item in erp_connectors} == {"erpnext"}
-
-    implemented = registry.list(include_planned=False)
-    assert all(item.implementation_status != "planned" for item in implemented)
+    assert {item.provider for item in registry.list(category="general")} == {"generic_rest"}
+    assert registry.list(category="crm") == []
 
 
 def test_registry_rejects_duplicate_provider_keys():
@@ -57,7 +35,6 @@ def test_registry_rejects_duplicate_provider_keys():
         multi_account_ready=False,
     )
     registry.register(definition)
-
     try:
         registry.register(definition)
     except ValueError as exc:

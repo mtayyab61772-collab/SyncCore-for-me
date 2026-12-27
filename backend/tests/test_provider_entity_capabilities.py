@@ -1,22 +1,26 @@
+from types import SimpleNamespace
+
 from app.services.provider_entity_capabilities import (
     DestinationWriteCapability,
+    common_sync_entities,
     destination_write_capability,
     supports_destination_write,
-    supports_sync_read,
 )
 
 
-def test_unregistered_destination_provider_fails_closed():
-    capability = destination_write_capability("generic_rest", "configured_entity")
+def test_destination_write_capability_defaults_to_fail_closed():
+    capability = destination_write_capability("generic_rest", "product")
     assert capability.adapter_available is False
     assert capability.admitted is False
     assert capability.block_reason == "PROVIDER_WRITE_ADAPTER_UNAVAILABLE"
-    assert supports_destination_write("generic_rest", "configured_entity") is False
+    assert supports_destination_write("generic_rest", "product") is False
 
 
-def test_read_capability_does_not_imply_write_admission():
-    assert supports_sync_read("woocommerce", "product") is True
-    assert supports_destination_write("woocommerce", "product") is False
+def test_sync_entity_intersection_uses_adapter_declared_entities():
+    assert common_sync_entities(
+        ("product", "contact", "company"),
+        ("product", "sales_order", "company"),
+    ) == ("company", "product")
 
 
 def test_capability_policy_hash_changes_when_admission_state_changes():

@@ -15,7 +15,7 @@ from app.models import (
     WorkspaceEventSyncRoute,
     WorkspaceEventSyncTrigger,
 )
-from app.services.provider_entity_capabilities import UNIVERSAL_SYNC_READ_MAP
+from app.services.provider_entity_capabilities import connection_supports_sync_read
 
 
 async def enqueue_workspace_event_sync_triggers(event_key: str, envelope: dict) -> int:
@@ -35,9 +35,6 @@ async def enqueue_workspace_event_sync_triggers(event_key: str, envelope: dict) 
         return 0
 
     entity_type = str(envelope.get("entity_type") or "").strip().lower()
-    if not any(entity_type in entities for entities in UNIVERSAL_SYNC_READ_MAP.values()):
-        return 0
-
     async with session_factory() as session:
         event = await session.scalar(
             select(IntegrationEvent).where(
@@ -57,7 +54,7 @@ async def enqueue_workspace_event_sync_triggers(event_key: str, envelope: dict) 
                 IntegrationConnection.status == "connected",
             )
         )
-        if source is None or entity_type not in UNIVERSAL_SYNC_READ_MAP.get(source.provider, {}):
+        if source is None or not connection_supports_sync_read(source, entity_type):
             return 0
 
         routes = (
@@ -86,7 +83,7 @@ async def enqueue_workspace_event_sync_triggers(event_key: str, envelope: dict) 
         ).all()
         connected_target_ids = {
             target.id for target in targets
-            if entity_type in UNIVERSAL_SYNC_READ_MAP.get(target.provider, {})
+            if connection_supports_sync_read(target, entity_type)
         }
 
         event_id = event.id

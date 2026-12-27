@@ -18,7 +18,7 @@ from app.models import (
     WorkspaceSyncRun,
 )
 from app.semantic_mapping.entity_catalog import DEFAULT_ENTITY_REGISTRY
-from app.services.provider_entity_capabilities import UNIVERSAL_SYNC_READ_MAP
+from app.services.provider_entity_capabilities import connection_supports_sync_read
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["workspace-event-sync"])
 
@@ -102,8 +102,8 @@ async def _load_route_connections(
     if source.status != "connected" or target.status != "connected":
         raise HTTPException(status_code=409, detail="Both route connections must remain verified and connected.")
     if (
-        route.entity_type not in UNIVERSAL_SYNC_READ_MAP.get(source.provider, {})
-        or route.entity_type not in UNIVERSAL_SYNC_READ_MAP.get(target.provider, {})
+        not connection_supports_sync_read(source, route.entity_type)
+        or not connection_supports_sync_read(target, route.entity_type)
     ):
         raise HTTPException(
             status_code=409,
@@ -157,8 +157,8 @@ async def create_event_sync_route(
     except KeyError:
         raise HTTPException(status_code=422, detail="Unknown canonical entity type.") from None
     if (
-        entity_type not in UNIVERSAL_SYNC_READ_MAP.get(source.provider, {})
-        or entity_type not in UNIVERSAL_SYNC_READ_MAP.get(target.provider, {})
+        not connection_supports_sync_read(source, entity_type)
+        or not connection_supports_sync_read(target, entity_type)
     ):
         raise HTTPException(
             status_code=409,

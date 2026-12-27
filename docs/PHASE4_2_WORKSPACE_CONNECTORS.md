@@ -72,7 +72,7 @@ For safety, the current destination provider adapter remains pinned to the alrea
 
 ## Explicit limitations
 
-- Workspace-aware integration in this milestone covers source and destination providers only. Zoho Inventory is not yet connected to the workspace credential resolver.
+- Workspace-aware integration in this milestone covers source and destination providers only. partial inventory connector is not yet connected to the workspace credential resolver.
 - The source provider adapter uses the app client-credentials flow supported by the existing integration. OAuth authorization-code onboarding and automatic refresh workflows are not implemented.
 - destination provider is still the shared public read-only sandbox, not a customer-owned destination provider tenant.
 - The client instances are constructed per request; connection-pool/token-cache optimization is a later task.

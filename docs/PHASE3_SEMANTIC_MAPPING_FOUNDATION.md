@@ -21,7 +21,7 @@ No new runtime dependency is required for this foundation.
 The initial model separates:
 
 - Provider source reference.
-- System-specific identifiers: destination provider material number, destination provider API product ID, NetSuite item ID and source provider product ID.
+- System-specific identifiers: destination provider material number, destination provider API product ID, external ERP application item ID and source provider product ID.
 - Product attributes: name, description and SKU.
 - Inventory concepts: on-hand, reserved and available quantities, with unit/location context.
 - Pricing concepts: sales price and cost price, each with its own currency.
@@ -43,8 +43,8 @@ Approved examples:
 - destination provider Material Number → destination provider-specific material identifier.
 - destination provider Product → destination provider-specific API product identifier.
 - destination provider Material Description → product name.
-- NetSuite Item ID → NetSuite-specific item identifier.
-- NetSuite Display Name → product name.
+- external ERP application Item ID → external ERP application-specific item identifier.
+- external ERP application Display Name → product name.
 - source provider Product ID → source provider-specific product identifier.
 - source provider Title → product name.
 - source provider SKU → product SKU.
@@ -52,8 +52,8 @@ Approved examples:
 Pending approval:
 - destination provider Plant Stock → on-hand quantity (requires stock type, plant/location and unit confirmation).
 - destination provider Material Price → sales price (not assumed to be a selling price).
-- NetSuite Location Quantity → on-hand quantity (requires quantity type, location and unit confirmation).
-- NetSuite Sales Price → sales price (requires currency, price-level and effective-date context).
+- external ERP application Location Quantity → on-hand quantity (requires quantity type, location and unit confirmation).
+- external ERP application Sales Price → sales price (requires currency, price-level and effective-date context).
 - source provider Inventory → available quantity (requires explicit quantity type and location context).
 - source provider Price → sales price (requires currency and price context).
 
