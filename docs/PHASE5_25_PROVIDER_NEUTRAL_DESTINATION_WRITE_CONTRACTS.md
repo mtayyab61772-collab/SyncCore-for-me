@@ -5,7 +5,7 @@ Date: 24 December 2026
 ## Objective
 
 Define a strict common contract for future destination adapters without opening
-the universal execution path or weakening the existing Shopify/Product controls.
+the universal execution path or weakening the existing source provider/Product controls.
 
 ## Implemented
 
@@ -39,7 +39,7 @@ the universal execution path or weakening the existing Shopify/Product controls.
 - The existing Phase 5.24 universal operation remains blocked by the existing
   execution API. No universal operation can become executable from a staging
   preview or this contract alone.
-- The separate Shopify Product writer, its default-off setting, scope checks,
+- The separate source provider Product writer, its default-off setting, scope checks,
   snapshot precondition and read-back behavior are unchanged.
 - No database migration, schema change, credentials change, Docker volume
   change, Git commit or Git push is part of this phase.
@@ -61,7 +61,7 @@ the universal execution path or weakening the existing Shopify/Product controls.
 
 ## Next safe milestone
 
-Adapt the existing guarded Shopify Product adapter to the new protocol while
+Adapt the existing guarded source provider Product adapter to the new protocol while
 keeping the kill switch and execution gate closed. Then qualify additional
 provider/entity adapters only against authoritative provider write schemas,
 documented idempotency behavior, conditional-version support and sandbox

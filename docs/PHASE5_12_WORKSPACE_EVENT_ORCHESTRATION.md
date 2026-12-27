@@ -21,7 +21,7 @@
 - Generic `record.events` routing makes event transport provider-neutral; it does not implement every provider webhook, polling API, CRM/ERP transformer or destination write.
 - The current worker validates, routes and records the event pipeline. Universal mapping/execution still needs to consume the canonical payload, select approved deterministic mapping rules, create guarded sync operations and invoke an authorized destination adapter.
 - Delivery is at-least-once. A crash after broker confirmation but before the outbox row is marked published may republish a message. Terminal-status checks suppress later duplicate deliveries, but concurrent in-flight consumer claims and provider-side idempotency remain required before side-effecting handlers are enabled.
-- Shopify product events remain safely held while the available SAP sandbox is read-only. No real business-system writes were performed in this milestone.
+- source provider product events remain safely held while the available destination provider sandbox is read-only. No real business-system writes were performed in this milestone.
 
 ## Verification
 

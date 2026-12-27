@@ -30,7 +30,7 @@ Introduce a workspace-owned two-person approval workflow for a specific, safety-
 
 An approved record means the internal approval gate passed for one immutable operation snapshot. It does **not** grant provider API write permissions, enable background execution, alter connection `sync_enabled`, or invoke an execution queue. Every response explicitly reports `provider_writes_authorized=false`, `execution_enabled=false` and `writes_performed=0`.
 
-A future executor must independently revalidate authorization status, expiry, fingerprints, target connection, provider capability and provider-specific write permissions immediately before dispatch. The current SAP public sandbox remains read-only, and Shopify write operations remain disabled in this milestone.
+A future executor must independently revalidate authorization status, expiry, fingerprints, target connection, provider capability and provider-specific write permissions immediately before dispatch. The current destination provider public sandbox remains read-only, and source provider write operations remain disabled in this milestone.
 
 ## Database
 

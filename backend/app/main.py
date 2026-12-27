@@ -20,8 +20,6 @@ from app.core.connector_registry import get_connector_registry
 from app.api.workspaces import router as workspace_router
 from app.api.semantic_mapping import router as semantic_mapping_router
 from app.api.sync_orchestration import router as sync_orchestration_router
-from app.api.destination_payloads import router as destination_payloads_router
-from app.api.sync_safety import router as sync_safety_router
 from app.api.sync_authorizations import router as sync_authorizations_router
 from app.api.sync_execution import router as sync_execution_router
 from app.api.event_sync import router as event_sync_router
@@ -59,8 +57,6 @@ app.include_router(event_processing_router)
 app.include_router(workspace_router)
 app.include_router(semantic_mapping_router)
 app.include_router(sync_orchestration_router)
-app.include_router(destination_payloads_router)
-app.include_router(sync_safety_router)
 app.include_router(sync_authorizations_router)
 app.include_router(sync_execution_router)
 app.include_router(event_sync_router)

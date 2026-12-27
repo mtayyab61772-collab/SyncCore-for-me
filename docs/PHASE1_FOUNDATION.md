@@ -5,7 +5,7 @@ Date: 12 December 2026
 ## Goal
 
 Start evolving the existing SyncCore application without replacing its
-working Shopify, SAP S/4HANA, Zoho, FastAPI, RabbitMQ, PostgreSQL, or React
+working source provider, destination ERP, Zoho, FastAPI, RabbitMQ, PostgreSQL, or React
 components.
 
 This phase establishes the first shared contracts for workspace-owned
@@ -54,15 +54,15 @@ idempotency, and audit behavior are implemented.
 
 - No end-user authentication or authorization endpoints have been added yet.
 - Existing IntegrationAccount, ExternalRecordMapping, IntegrationEvent,
-  SyncRun, SyncEvent and ShopifyWebhookEvent records are still legacy/global
+  SyncRun, SyncEvent and source providerWebhookEvent records are still legacy/global
   structures. They must become workspace/connection-scoped before tenant
   APIs are exposed; this increment does not yet provide data isolation.
 - The new workspace and connection models are schema foundations only;
   they are not yet exposed as create/update API endpoints.
-- Existing Shopify, SAP, and Zoho clients still use their current
+- Existing source provider, destination provider, and Zoho clients still use their current
   application-level settings. They have not yet been migrated to
   ConnectionContext.
-- SAP public sandbox writes remain disabled.
+- destination provider public sandbox writes remain disabled.
 - The current integration event pipeline is not yet a generic
   cross-provider synchronization engine.
 - Database tables can be created in development by the existing
@@ -73,7 +73,7 @@ idempotency, and audit behavior are implemented.
 
 1. Add authentication and workspace membership authorization.
 2. Add a secret-manager abstraction and per-connection credential storage.
-3. Migrate Shopify first to accept ConnectionContext and support multiple
+3. Migrate source provider first to accept ConnectionContext and support multiple
    store accounts.
 4. Add account-scoped webhook registration and event routing.
 5. Add canonical product, inventory, customer, order, and shipment models.

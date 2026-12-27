@@ -30,7 +30,7 @@ production provider catalog.
 
 ## Architecture boundaries
 
-- No SAP or Shopify source integration has been reintroduced.
+- No destination provider or source provider source integration has been reintroduced.
 - No other provider adapter, credential configuration, production connector
   registration, database schema, migration, dashboard, Docker service or
   provider write policy is changed by this phase.

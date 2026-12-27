@@ -4,7 +4,7 @@ Status: Implemented on 19 December 2026
 
 ## Objective
 
-Introduce a provider-neutral, workspace-scoped planning and run ledger that coordinates the existing Shopify and SAP S/4HANA read-only connectors. This milestone starts the Universal Data Synchronization Engine without enabling external business-record writes.
+Introduce a provider-neutral, workspace-scoped planning and run ledger that coordinates the existing source provider and destination ERP read-only connectors. This milestone starts the Universal Data Synchronization Engine without enabling external business-record writes.
 
 ## Implemented
 
@@ -27,7 +27,7 @@ Introduce a provider-neutral, workspace-scoped planning and run ledger that coor
 ## Current planning policy
 
 - Initial supported entity: `product`.
-- Initial supported workspace providers: Shopify and SAP S/4HANA public sandbox.
+- Initial supported workspace providers: source provider and destination ERP public sandbox.
 - Maximum page per side: 50 records.
 - Identity policy: exact canonical SKU only (`exact-canonical-sku-v1`).
 - A match is a candidate for human review; it is not authorization to update a destination.

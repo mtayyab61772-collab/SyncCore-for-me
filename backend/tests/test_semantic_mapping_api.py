@@ -66,13 +66,13 @@ async def test_semantic_mapping_rules_are_workspace_scoped_and_audited():
             assert concepts.json()["count"] >= 16
 
             created = await client.post(
-                f"{base}/rules?provider=shopify",
+                f"{base}/rules?provider=example_erp",
                 json={
                     "entity_type": "product",
                     "source_path": "title",
                     "concept_id": "product.name",
                     "transforms": ["trim"],
-                    "description": "Map Shopify title to canonical product name.",
+                    "description": "Map source title to canonical product name.",
                 },
             )
             assert created.status_code == 201, created.text
@@ -100,13 +100,13 @@ async def test_semantic_mapping_rules_are_workspace_scoped_and_audited():
             assert approved.json()["rule"]["approval_status"] == "approved"
 
             second = await client.post(
-                f"{base}/rules?provider=shopify",
+                f"{base}/rules?provider=example_erp",
                 json={
                     "entity_type": "product",
-                    "source_path": "variants[].sku",
+                    "source_path": "sku",
                     "concept_id": "product.sku",
                     "transforms": ["trim"],
-                    "description": "Map Shopify variant SKU.",
+                    "description": "Map source SKU.",
                 },
             )
             assert second.status_code == 201, second.text
@@ -118,7 +118,7 @@ async def test_semantic_mapping_rules_are_workspace_scoped_and_audited():
             assert rejected.status_code == 200
             assert rejected.json()["rule"]["approval_status"] == "rejected"
 
-            rules = await client.get(f"{base}/rules?provider=shopify")
+            rules = await client.get(f"{base}/rules?provider=example_erp")
             assert rules.status_code == 200
             assert rules.json()["count"] == 2
 
@@ -129,7 +129,7 @@ async def test_semantic_mapping_rules_are_workspace_scoped_and_audited():
                 "approved", "rejected"
             }
 
-            schemas = await client.get(f"{base}/schemas?provider=shopify")
+            schemas = await client.get(f"{base}/schemas?provider=example_erp")
             assert schemas.status_code == 200
             assert schemas.json()["count"] == 0
     finally:

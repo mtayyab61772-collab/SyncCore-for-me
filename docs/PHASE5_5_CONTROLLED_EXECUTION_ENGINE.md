@@ -20,7 +20,7 @@
 
 ## Safety boundary
 
-Phase 5.5 does not import or invoke provider write clients. Dry-run is internal only: provider_call_performed=false, writes_performed=0. A live execute request is persisted as blocked. IntegrationConnection.sync_enabled is not changed. Shopify and SAP write contracts/scopes are not enabled; the SAP public sandbox remains read-only. This milestone is not a production synchronization release.
+Phase 5.5 does not import or invoke provider write clients. Dry-run is internal only: provider_call_performed=false, writes_performed=0. A live execute request is persisted as blocked. IntegrationConnection.sync_enabled is not changed. source and destination providers write contracts/scopes are not enabled; the destination provider public sandbox remains read-only. This milestone is not a production synchronization release.
 
 ## Database migration
 

@@ -28,14 +28,14 @@ Generalize the existing durable event-to-sync-preview pipeline beyond Product v1
 
 ## Verification
 
-- Focused regression covers the existing Product/Shopify→SAP route, duplicate delivery, invalid entity/workspace/connection conditions, HubSpot→ERPNext Contact trigger creation, provider/entity mismatch rejection, and Contact trigger planning through the universal planner.
+- Focused regression covers the existing Product/source provider→destination provider route, duplicate delivery, invalid entity/workspace/connection conditions, HubSpot→ERPNext Contact trigger creation, provider/entity mismatch rejection, and Contact trigger planning through the universal planner.
 - Focused event routing + event API + manual planner regression: **17 passed**.
 - Full-suite, frontend build and runtime deployment verification are recorded in the development status after completion.
 
 ## Explicit limits
 
-- The pipeline routes normalized workspace events. This does not mean native signed webhooks are implemented for every provider. Shopify has the existing webhook receiver path; WooCommerce, ERPNext, HubSpot and SAP still need provider-native webhook/event ingestion, authentication/signature verification, retry policy and sandbox tests before claiming native real-time coverage.
-- SAP remains a public read-only sandbox. The adapters used by planning remain read-only.
+- The pipeline routes normalized workspace events. This does not mean native signed webhooks are implemented for every provider. source provider has the existing webhook receiver path; WooCommerce, ERPNext, HubSpot and destination provider still need provider-native webhook/event ingestion, authentication/signature verification, retry policy and sandbox tests before claiming native real-time coverage.
+- destination provider remains a public read-only sandbox. The adapters used by planning remain read-only.
 - This phase creates preview intents and plans only. It does not execute destination writes, enable connection synchronization or bypass human approval.
 - A matching event is a planning signal, not a trusted destination record. The planner re-reads bounded source/target data and uses approved canonical mapping rules.
 - No customer business records were changed and no Git commit or push was performed.

@@ -50,6 +50,6 @@ Bring the existing workspace-isolated Salesforce Contact/Company reader into the
 
 - Salesforce remains a read-only integration. It may participate as a source or destination for bounded preview planning, but destination writes are not enabled.
 - Universal identity matches remain exact candidates requiring human review; they do not authorize synchronization.
-- Native signed webhook receivers remain provider-specific. Existing Shopify webhook coverage is not automatically extended to Salesforce, HubSpot, WooCommerce or ERPNext by enabling normalized event routing.
+- Native signed webhook receivers remain provider-specific. Existing source provider webhook coverage is not automatically extended to Salesforce, HubSpot, WooCommerce or ERPNext by enabling normalized event routing.
 - The project still lacks generally available provider-specific destination write adapters and live end-to-end validation against separate customer tenants.
 - No customer business-system records were changed. No Git commit or push was performed.

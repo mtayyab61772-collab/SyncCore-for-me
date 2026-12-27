@@ -37,4 +37,4 @@ Additive Alembic revision: 20261219_0006, following 20261219_0005.
 
 ## Scope limitations
 
-The current matching strategy remains exact canonical SKU for Product v1. Shopify multi-variant products and incomplete provider samples remain review-only. The engine is not a distributed transaction coordinator and does not claim exactly-once delivery across external providers; it establishes deterministic local idempotency identity and replay/conflict detection only. Provider write contracts, authorization, execution locking, and compensating actions remain separate future work.
+The current matching strategy remains exact canonical SKU for Product v1. source provider multi-variant products and incomplete provider samples remain review-only. The engine is not a distributed transaction coordinator and does not claim exactly-once delivery across external providers; it establishes deterministic local idempotency identity and replay/conflict detection only. Provider write contracts, authorization, execution locking, and compensating actions remain separate future work.

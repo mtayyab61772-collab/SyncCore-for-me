@@ -18,7 +18,7 @@ Extend the existing Product/SKU safety-check workflow to the canonical multi-ent
 - Computes durable SHA-256 fingerprints for source canonical snapshots, target canonical snapshots plus provider version where available, destination staging payload, target schema and the complete source/target/destination mapping profile.
 - Uses the existing `WorkspaceSyncPayloadPreview` and `WorkspaceSyncOperation` tables. Each run stores a batch preview linked to the run; operation rows reuse the existing logical operation key and content-specific idempotency key.
 - Repeated checks with unchanged samples reuse the same operation row and increment `seen_count`; changed content changes the idempotency fingerprint for the same logical operation.
-- Persists target provider version metadata for supported version fields (for example ERPNext `modified`, HubSpot `hs_lastmodifieddate`, Shopify `updatedAt`, WooCommerce `date_modified_gmt`).
+- Persists target provider version metadata for supported version fields (for example ERPNext `modified`, HubSpot `hs_lastmodifieddate`, source provider `updatedAt`, WooCommerce `date_modified_gmt`).
 - Emits workspace audit events for each candidate and for the overall safety check.
 - Added an operator target-schema editor and safety-check action to the Universal Sync Planner dashboard. Operators can adjust the supplied schema to the destination paths referenced by their approved mappings and inspect the recorded conflict codes and fingerprints.
 

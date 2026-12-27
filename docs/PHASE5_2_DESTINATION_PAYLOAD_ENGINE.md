@@ -14,7 +14,7 @@ Extend Phase 5.1's source/target planning foundation with a workspace-owned dest
 - Added additive Alembic revision `20261219_0005`.
 - Added `app/services/destination_payloads.py`:
   - strict allow-list of canonical Product v1 source paths;
-  - provider-specific staging-contract allow-list for Shopify and SAP S/4HANA;
+  - provider-specific staging-contract allow-list for source provider and destination ERP;
   - deterministic transforms: trim, whitespace normalization, upper/lowercase, decimal/integer conversion and explicit value maps;
   - exact destination type validation;
   - duplicate target-field detection;
@@ -33,19 +33,19 @@ Extend Phase 5.1's source/target planning foundation with a workspace-owned dest
 
 ## Provider contract boundary
 
-The objects emitted by the payload builder are `synccore_staging_contract_not_provider_api_request`. They are **not** actual Shopify GraphQL mutation inputs or SAP OData write bodies.
+The objects emitted by the payload builder are `synccore_staging_contract_not_provider_api_request`. They are **not** actual source provider GraphQL mutation inputs or destination provider OData write bodies.
 
-### Shopify staging contract
+### source provider staging contract
 
-Allowed fields include `title`, `vendor`, `descriptionHtml`, `variants.0.sku` and `variants.0.price`. `title` is required in the preview contract. Actual Shopify mutation version, input semantics and scopes still need independent validation before a write adapter is introduced.
+Allowed fields include `title`, `vendor`, `descriptionHtml`, `variants.0.sku` and `variants.0.price`. `title` is required in the preview contract. Actual source provider mutation version, input semantics and scopes still need independent validation before a write adapter is introduced.
 
-### SAP staging contract
+### destination provider staging contract
 
-The preview field allow-list contains `Product`, `ProductType`, `ProductGroup`, `BaseUnit` and `ProductDescription`. `Product`, `ProductType` and `BaseUnit` are required by this staging contract. These property names were informed by the current SAP product read contract, but the preview does **not** assert that they are accepted by a write operation. The public SAP sandbox remains read-only. A customer tenant's exact API metadata, operation, mandatory values, communication arrangement and authorization must be checked before any executable OData payload exists.
+The preview field allow-list contains `Product`, `ProductType`, `ProductGroup`, `BaseUnit` and `ProductDescription`. `Product`, `ProductType` and `BaseUnit` are required by this staging contract. These property names were informed by the current destination provider product read contract, but the preview does **not** assert that they are accepted by a write operation. The public destination provider sandbox remains read-only. A customer tenant's exact API metadata, operation, mandatory values, communication arrangement and authorization must be checked before any executable OData payload exists.
 
 ## Canonical Product v1 limitation handled
 
-The current canonical Product v1 schema contains one product-level SKU. Shopify records can have multiple variants. The source projection therefore copies a SKU into Product v1 only when exactly one variant exists. Multi-variant products are marked `MULTI_VARIANT_PRODUCT_NOT_SUPPORTED_IN_PRODUCT_V1` and require review; the first variant is never silently selected.
+The current canonical Product v1 schema contains one product-level SKU. source provider records can have multiple variants. The source projection therefore copies a SKU into Product v1 only when exactly one variant exists. Multi-variant products are marked `MULTI_VARIANT_PRODUCT_NOT_SUPPORTED_IN_PRODUCT_V1` and require review; the first variant is never silently selected.
 
 ## Security and safety
 

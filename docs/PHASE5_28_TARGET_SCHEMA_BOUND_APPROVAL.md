@@ -26,7 +26,7 @@ authorization and controlled execution request to agree on that exact value.
 - Controlled execution now compares authorization.target_schema_hash,
   operation metadata and stored preview before creating an execution attempt.
   The immutable DestinationWriteRequest carries the approved preview's actual
-  target schema hash. The Shopify adapter allowlist/version is recorded
+  target schema hash. The source provider adapter allowlist/version is recorded
   separately as adapter_contract_hash; these are deliberately distinct hashes.
 - Legacy operations without a schema fingerprint fail closed and must be
   rebuilt through a fresh schema-aware safety check before requesting approval.
@@ -37,7 +37,7 @@ authorization and controlled execution request to agree on that exact value.
 
 - This does not enable provider writes or remove the existing review-only
   universal safety conflicts.
-- Shopify writes remain default-off. No real provider write was performed.
+- source provider writes remain default-off. No real provider write was performed.
 - Existing authorization rows remain intact; the new column is nullable solely
   for historical compatibility, but null is never accepted for new execution.
 - No Git commit or push.
@@ -50,7 +50,7 @@ authorization and controlled execution request to agree on that exact value.
 - Production database advanced from Alembic revision 20261224_0014 to
   20261224_0015 (head). API health is healthy; approval and execution routes
   are present in deployed OpenAPI; dashboard returned HTTP 200.
-- Runtime `SHOPIFY_WRITE_ENABLED=false` confirmed after deployment.
+- Runtime `PROVIDER_WRITE_ENABLED=false` confirmed after deployment.
 
 ## Next milestone
 

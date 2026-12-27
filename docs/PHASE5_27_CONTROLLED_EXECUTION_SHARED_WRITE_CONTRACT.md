@@ -1,10 +1,10 @@
-# Phase 5.27 — Controlled execution uses the provider-neutral Shopify write contract
+# Phase 5.27 — Controlled execution uses the provider-neutral source provider write contract
 
 Date: 24 December 2026
 
 ## Objective
 
-Replace the legacy Shopify-specific execution call in the controlled execution
+Replace the legacy source provider-specific execution call in the controlled execution
 endpoint with the Phase 5.25 DestinationWriteConnector protocol, without
 bypassing the existing approval, freshness, idempotency, lock or kill-switch
 controls.
@@ -19,8 +19,8 @@ controls.
   result equals the operation's already-approved payload_hash.
 - It constructs an immutable DestinationWriteRequest with operation,
   workspace, connection, provider, entity, record, idempotency key, exact
-  payload hash, expected Shopify updatedAt, mapping profile hash and a
-  deterministic versioned Shopify product write-schema fingerprint.
+  payload hash, expected source provider updatedAt, mapping profile hash and a
+  deterministic versioned source provider product write-schema fingerprint.
 - The request is committed in the durable attempt ledger before provider
   mutation. The existing database target mutex is acquired before dispatch.
 - It dispatches through apply_destination_write, obtains a fresh provider
@@ -30,14 +30,14 @@ controls.
   or mismatched read-back never become success. No automatic retry was added.
 - Existing two-person approval, separation of duties, expiry, five-minute
   freshness, operation/preview fingerprints, idempotent attempt reservation,
-  Shopify kill switch and target lock remain in force.
+  source provider kill switch and target lock remain in force.
 - Added integration coverage using a contract-conforming fake connector;
   verifies one mutation, read-back verification, schema/mapping fingerprints
   in the durable attempt result, and duplicate replay without a second write.
 
 ## Explicit boundary / subsequent hardening
 
-Phase 5.27 initially recorded the Shopify adapter schema fingerprint in the
+Phase 5.27 initially recorded the source provider adapter schema fingerprint in the
 attempt. Phase 5.28 subsequently added a persisted, preview-derived
 `target_schema_hash` to authorization records and bound it across operation,
 preview, approval, execution request and audit. The adapter's own versioned
@@ -45,14 +45,14 @@ field allowlist remains separately recorded as `adapter_contract_hash`.
 The universal safety workflow still marks its candidates review-only while
 provider schema verification and universal execution are not enabled.
 
-- The Shopify write kill switch remains default-off.
-- No live Shopify tenant was accessed and no provider business record was
+- The source provider write kill switch remains default-off.
+- No live source provider tenant was accessed and no provider business record was
   written during tests.
 - No database migration, volume reset, Git commit or push was performed.
 
 ## Verification
 
-- Focused approval/execution, Shopify adapter, shared contract and lock tests:
+- Focused approval/execution, source provider adapter, shared contract and lock tests:
   27 passed.
 - Full backend regression: 295 passed, 1 skipped.
 - Python compileall passed.
@@ -63,6 +63,6 @@ provider schema verification and universal execution are not enabled.
 
 Phase 5.28 — Persist and approve target schema fingerprints, including
 migration/backfill policy, approval request/decision comparisons, stale
-approval invalidation and regression coverage. Do not enable Shopify writes
+approval invalidation and regression coverage. Do not enable source provider writes
 globally until a separately authorized development-store qualification and
 operational rollback review are complete.

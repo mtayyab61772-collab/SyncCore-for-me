@@ -32,7 +32,7 @@ Each canonical field carries a stable concept key, target path, data type, requi
 
 No fuzzy matching, AI inference, automatic cross-system record linking, or writes are performed. Candidate identity fields are returned only as review hints; identity policy is `explicit_review_only`.
 
-The older Product v1 mapping engine remains in place for existing callers. The universal engine has a regression test proving it emits the established Product v1 paths for Shopify DTOs.
+The older Product v1 mapping engine remains in place for existing callers. The universal engine has a regression test proving it emits the established Product v1 paths for source provider DTOs.
 
 ## Workspace APIs
 
@@ -61,11 +61,11 @@ The Workspace Connections screen now includes the Universal Entity Mapping workb
 ## Deliberate scope limits
 
 - A canonical entity catalog is not a connector implementation. A listed entity does not imply a provider can read or write it.
-- Current production workspace adapters are still limited to Shopify and SAP read-only (plus Generic REST read-only when an operator allowlists a host; Zoho remains partial).
+- Current production workspace adapters are still limited to source and destination providers read-only (plus Generic REST read-only when an operator allowlists a host; Zoho remains partial).
 - No Salesforce, HubSpot, NetSuite, Dynamics, ERPNext, WooCommerce, BigCommerce, WMS, SCM or TMS production adapters were silently enabled by this milestone.
 - Universal event-to-record synchronization and write execution for all entities are not yet available.
 - No automatic identity matching or provider business-record writes were enabled.
-- SAP's shared public sandbox remains read-only.
+- destination provider's shared public sandbox remains read-only.
 
 ## Verification
 

@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.sync_safety import _operation_view
 from app.api.universal_destination_payloads import UniversalTargetSchema
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
@@ -105,6 +104,36 @@ async def _semantic_rules(
     for row in rows:
         latest_by_source.setdefault(row.source_path, row)
     return list(latest_by_source.values())
+
+
+def _operation_view(row: WorkspaceSyncOperation) -> dict[str, Any]:
+    """Serialize a universal safety-ledger operation without provider coupling."""
+    return {
+        "id": str(row.id),
+        "run_id": str(row.run_id),
+        "last_seen_run_id": str(row.last_seen_run_id),
+        "preview_id": str(row.preview_id) if row.preview_id else None,
+        "source_provider": row.source_provider,
+        "target_provider": row.target_provider,
+        "entity_type": row.entity_type,
+        "source_record_id": row.source_record_id,
+        "target_record_id": row.target_record_id,
+        "logical_operation_key": row.logical_operation_key,
+        "idempotency_key": row.idempotency_key,
+        "payload_hash": row.payload_hash,
+        "source_snapshot_hash": row.source_snapshot_hash,
+        "target_snapshot_hash": row.target_snapshot_hash,
+        "target_provider_version": row.target_provider_version,
+        "mapping_profile_hash": row.mapping_profile_hash,
+        "status": row.status,
+        "conflict_codes": row.conflict_codes_json or [],
+        "seen_count": row.seen_count,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
+        "execution_enabled": False,
+        "writes_performed": 0,
+    }
+
 
 
 @router.post("/runs/{run_id}/universal-safety-checks", status_code=201)

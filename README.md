@@ -4,7 +4,7 @@
 
 NEXAFAB SyncCore is designed to connect different business applications through provider adapters and a shared data-exchange engine. The target scope includes CRM, ERP, ecommerce, accounting, inventory, warehouse, supply-chain and transport systems. Different companies can use different vendors; SyncCore provides a consistent integration layer between supported systems.
 
-The goal is not to build a Shopify-to-SAP product. Shopify and SAP are early provider adapters used to validate selected parts of the platform. Every external product still requires a compatible connector for its supported API, authentication and data model. There is no safe way to promise instant connectivity to every application without implementing and verifying those adapters.
+SyncCore is being developed as a universal integration platform. Its core engine, canonical data model, mapping, routing, event processing, synchronization and safety controls must remain independent of any individual vendor. External systems are connected only through isolated adapters that implement the shared connector contract; no single vendor defines the product architecture.
 
 ## Architecture
 

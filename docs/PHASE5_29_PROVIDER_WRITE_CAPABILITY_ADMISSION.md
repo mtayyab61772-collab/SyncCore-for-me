@@ -16,13 +16,13 @@ kill switch and two-person approval.
   and execution_enabled. All four must be true for admission.
 - Kept read capability and write capability separate. A provider appearing in
   UNIVERSAL_SYNC_READ_MAP does not imply write admission.
-- Shopify Product is currently adapter_available=true but
+- source provider Product is currently adapter_available=true but
   schema_verified=false, tenant_qualified=false and execution_enabled=false.
   All other provider/entity write pairs currently fail closed as
   PROVIDER_WRITE_ADAPTER_UNAVAILABLE.
 - Controlled execution now blocks before credential resolution or connector
   construction when provider/entity admission is false, even if the operator
-  Shopify kill switch is manually true.
+  source provider kill switch is manually true.
 - Added deterministic SHA-256 capability policy fingerprint over provider,
   entity, adapter/schema/tenant/operator states and policy version.
 - Added nullable write_capability_hash to two-person authorization records
@@ -38,7 +38,7 @@ kill switch and two-person approval.
 ## Safety boundary
 
 - No provider/entity is admitted for live writes in this release.
-- Shopify remains blocked until a verified provider schema, authorized
+- source provider remains blocked until a verified provider schema, authorized
   development-tenant qualification, and operational enablement review pass.
 - Operator kill switch remains default-off and is not changed.
 - No live provider write, customer data mutation, Git commit or push.
@@ -50,12 +50,12 @@ kill switch and two-person approval.
 - Python compileall and git diff --check passed.
 - Production database migrated from 20261224_0015 to 20261224_0016 (head).
 - API health healthy; approval and execution routes present; dashboard HTTP 200.
-- Runtime confirmed Shopify write switch false and Shopify Product capability
+- Runtime confirmed source provider write switch false and source provider Product capability
   denied with PROVIDER_SCHEMA_NOT_VERIFIED. All five Compose services running.
 
 ## Next milestone
 
-Phase 5.30 — qualify Shopify Product against actual provider schema and an
+Phase 5.30 — qualify source provider Product against actual provider schema and an
 authorized development tenant. Only after schema compatibility, scope checks,
 concurrency semantics, idempotency/retry behavior, read-back and rollback are
 demonstrated should the policy entry be eligible for a separate enablement

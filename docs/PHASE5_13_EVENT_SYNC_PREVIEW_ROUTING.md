@@ -23,7 +23,7 @@ Connect the normalized workspace event pipeline to SyncCore's existing synchroni
 ## Deliberate limits
 
 - This implementation supports Product v1 route triggers only.
-- Route endpoints currently admit Shopify and SAP S/4HANA workspace connections only, and both ends must remain verified/connected. The shared SAP public sandbox is read-only.
+- Route endpoints currently admit source provider and destination ERP workspace connections only, and both ends must remain verified/connected. The shared destination provider public sandbox is read-only.
 - An event is used as a signal to request the existing bounded catalogue plan; the event payload is not directly treated as a complete source-of-truth record and is not transformed into a destination request body.
 - A trigger is not approval to execute a write. A read-only plan remains subject to destination payload validation, fresh safety checks, two-person authorization and the existing controlled execution gate.
 - Generic REST, Zoho partial support and other CRM/ERP/WMS/SCM/TMS connectors are not silently promoted to write-capable by this phase.
@@ -39,5 +39,5 @@ Connect the normalized workspace event pipeline to SyncCore's existing synchroni
 - Frontend production build: `tsc -b && vite build` succeeded (1,581 modules transformed).
 - Live deployment: API and worker images rebuilt and containers recreated; PostgreSQL migration `20261221_0013 (head)` applied.
 - Live API health: HTTP 200. Dashboard: HTTP 200. Event broker connected, outbox pending count 0, and main/dead-letter consumer counts present.
-- Live PostgreSQL smoke: one enabled Shopify-to-SAP Product v1 route created one durable trigger; repeated delivery created zero additional triggers. Temporary smoke records were deleted. Provider writes: 0.
+- Live PostgreSQL smoke: one enabled source provider-to-destination provider Product v1 route created one durable trigger; repeated delivery created zero additional triggers. Temporary smoke records were deleted. Provider writes: 0.
 - These checks verify this preview-routing milestone, not production readiness of all providers or automatic write execution.

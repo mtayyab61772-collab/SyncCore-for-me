@@ -4,20 +4,20 @@ Status: Implemented on 19 December 2026
 
 ## Objective
 
-Provide an authenticated workspace UI for managing the workspace-aware Shopify and SAP connector capabilities delivered in Phases 4.1 and 4.2.
+Provide an authenticated workspace UI for managing the workspace-aware source and destination providers connector capabilities delivered in Phases 4.1 and 4.2.
 
 ## Dashboard capabilities
 
 - Reuses the externally issued workspace JWT model; it does not issue or refresh access tokens.
 - Lists authorized workspaces and their memberships, then loads connections scoped to the selected workspace.
-- Registers Shopify connections using a validated bare `*.myshopify.com` domain.
-- Registers SAP S/4HANA connections against the existing public SAP sandbox only.
+- Registers source provider connections using a validated bare `*.mysource provider.com` domain.
+- Registers destination ERP connections against the existing public destination provider sandbox only.
 - Provides owner/admin credential management through the dedicated encrypted credential API:
-  - Shopify: `client_id` and `client_secret`.
-  - SAP: `api_key`.
+  - source provider: `client_id` and `client_secret`.
+  - destination provider: `api_key`.
 - Supports credential rotation and revocation, and refreshes the displayed connection state after each operation.
 - Provides explicit read-only provider verification.
-- Provides bounded provider data reads (25 records per UI request) for Shopify products, orders and inventory, and SAP products, business partners, sales orders and material stock.
+- Provides bounded provider data reads (25 records per UI request) for source provider products, orders and inventory, and destination provider products, business partners, sales orders and material stock.
 - Displays a clear disabled synchronization state and read-only warning.
 
 ## Security and safety behavior
@@ -38,8 +38,8 @@ Provide an authenticated workspace UI for managing the workspace-aware Shopify a
 
 ## Current limitations
 
-- The UI supports only the workspace-aware Shopify and SAP adapters currently implemented by the backend. Zoho remains outside this milestone.
-- SAP connection setup is pinned to the shared read-only public sandbox; customer SAP tenant URLs and customer OAuth are not enabled.
+- The UI supports only the workspace-aware source and destination providers adapters currently implemented by the backend. Zoho remains outside this milestone.
+- destination provider connection setup is pinned to the shared read-only public sandbox; customer destination provider tenant URLs and customer OAuth are not enabled.
 - Login, JWT issuance, OAuth authorization-code flows, token refresh and user invitation management are not implemented by this page.
 - The data explorer is bounded and does not provide a full pagination workflow in this milestone.
 - Synchronization remains disabled; the page is a connection-management and read-only inspection interface, not the Universal Data Synchronization Engine.
