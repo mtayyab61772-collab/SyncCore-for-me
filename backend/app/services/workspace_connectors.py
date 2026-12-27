@@ -1,11 +1,12 @@
 """Workspace-scoped connector runtime.
 
 The universal core depends only on the Connector SDK contracts and registry.
-Generic REST is the baseline adapter; additional adapters are registered as
-independent trusted plugins rather than imported into this shared service.
+Generic REST is the baseline adapter; additional adapters are independently
+installed, administrator-allowlisted SDK plugins.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any, Mapping
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from app.core.connector_sdk import (
     ConnectorManifest,
     ConnectorPluginRegistry,
     ConnectorSDKError,
+    load_trusted_entrypoint_plugins,
 )
 from app.models import IntegrationConnection
 
@@ -26,7 +28,6 @@ class WorkspaceConnectorError(ValueError):
 
 
 def _connection_context(connection: IntegrationConnection) -> ConnectionContext:
-    """Create the immutable, non-secret context passed through the connector SDK."""
     connection_id = connection.id or UUID(int=0)
     workspace_id = connection.workspace_id or UUID(int=0)
     configuration = connection.configuration_json or {}
@@ -42,20 +43,21 @@ def _connection_context(connection: IntegrationConnection) -> ConnectionContext:
     )
 
 
-def _build_workspace_plugin_registry(settings: Settings) -> ConnectorPluginRegistry:
-    """Create the trusted workspace plugin registry without vendor imports."""
+@lru_cache(maxsize=8)
+def _build_workspace_plugin_registry(
+    generic_rest_allowed_hosts_csv: str,
+    request_timeout_seconds: float,
+    trusted_connector_plugins_csv: str,
+) -> ConnectorPluginRegistry:
+    """Build one immutable-after-startup registry per deployment configuration."""
     registry = ConnectorPluginRegistry()
-
-    if settings.generic_rest_allowed_hosts_csv.strip():
-        def generic_rest_factory(
-            context: ConnectionContext,
-            credentials: Mapping[str, str],
-        ):
+    if generic_rest_allowed_hosts_csv.strip():
+        def generic_rest_factory(context: ConnectionContext, credentials: Mapping[str, str]):
             return GenericRestWorkspaceAdapter(
                 context,
                 credentials,
-                allowed_hosts_csv=settings.generic_rest_allowed_hosts_csv,
-                timeout_seconds=settings.request_timeout_seconds,
+                allowed_hosts_csv=generic_rest_allowed_hosts_csv,
+                timeout_seconds=request_timeout_seconds,
             )
 
         registry.register(
@@ -71,13 +73,23 @@ def _build_workspace_plugin_registry(settings: Settings) -> ConnectorPluginRegis
             ),
             generic_rest_factory,
         )
+
+    try:
+        load_trusted_entrypoint_plugins(registry, trusted_connector_plugins_csv)
+    except ConnectorSDKError as exc:
+        # Fail closed: a bad trusted-plugin deployment must not silently expose
+        # a partially loaded registry that operators might mistake as complete.
+        raise WorkspaceConnectorError(str(exc)) from None
     return registry
 
 
-def get_workspace_connector_registry(
-    settings: Settings | None = None,
-) -> ConnectorPluginRegistry:
-    return _build_workspace_plugin_registry(settings or get_settings())
+def get_workspace_connector_registry(settings: Settings | None = None) -> ConnectorPluginRegistry:
+    configured = settings or get_settings()
+    return _build_workspace_plugin_registry(
+        configured.generic_rest_allowed_hosts_csv,
+        configured.request_timeout_seconds,
+        configured.trusted_connector_plugins_csv,
+    )
 
 
 def build_workspace_connector(
@@ -85,7 +97,6 @@ def build_workspace_connector(
     credentials: Mapping[str, str],
     settings: Settings | None = None,
 ) -> ReadConnector:
-    """Create an adapter through the shared SDK and isolated workspace context."""
     context = _connection_context(connection)
     registry = get_workspace_connector_registry(settings)
     try:
@@ -104,7 +115,6 @@ def build_workspace_destination_connector(
     entity_type: str,
     settings: Settings | None = None,
 ) -> DestinationWriteConnector:
-    """Resolve only a trusted plugin that declares the full write safety contract."""
     context = _connection_context(connection)
     registry = get_workspace_connector_registry(settings)
     try:
@@ -112,15 +122,10 @@ def build_workspace_destination_connector(
     except ConnectorSDKError:
         raise WorkspaceConnectorError("No qualified destination writer plugin is installed for the selected connection.") from None
 
-    required_capabilities = {
-        "read", "write", "idempotent_write",
-        "source_version", "optimistic_concurrency",
-    }
+    required_capabilities = {"read", "write", "idempotent_write", "source_version", "optimistic_concurrency"}
     missing = required_capabilities - set(manifest.capabilities)
     if missing or entity_type.strip().lower() not in manifest.entities:
-        raise WorkspaceConnectorError(
-            "The selected provider/entity has no qualified destination writer registered."
-        )
+        raise WorkspaceConnectorError("The selected provider/entity has no qualified destination writer registered.")
 
     try:
         connector = registry.create(connection.provider, context, credentials)
@@ -128,9 +133,7 @@ def build_workspace_destination_connector(
         raise WorkspaceConnectorError(str(exc)) from None
 
     if not isinstance(connector, DestinationWriteConnector):
-        raise WorkspaceConnectorError(
-            "The selected connector plugin does not implement the destination-write contract."
-        )
+        raise WorkspaceConnectorError("The selected connector plugin does not implement the destination-write contract.")
 
     connector_context = getattr(connector, "context", None)
     if (
@@ -140,17 +143,11 @@ def build_workspace_destination_connector(
         or connector_context.workspace_id != connection.workspace_id
         or connector_context.provider != connection.provider
     ):
-        raise WorkspaceConnectorError(
-            "The destination writer is not bound to the selected workspace target connection."
-        )
+        raise WorkspaceConnectorError("The destination writer is not bound to the selected workspace target connection.")
     return connector
 
 
-async def verify_workspace_connector(
-    provider: str,
-    connector: ReadConnector,
-) -> dict[str, Any]:
-    """Verify remote account identity through the shared connector contract."""
+async def verify_workspace_connector(provider: str, connector: ReadConnector) -> dict[str, Any]:
     if not isinstance(connector, ReadConnector) or connector.provider != provider:
         raise WorkspaceConnectorError("Selected connector does not match the workspace provider.")
     try:
@@ -174,26 +171,15 @@ async def fetch_workspace_data(
     limit: int = 50,
     cursor: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch a bounded page through the provider-neutral read protocol."""
     bounded_limit = max(1, min(int(limit), 100))
     if not isinstance(connector, ReadConnector) or connector.provider != provider:
         raise WorkspaceConnectorError("Selected connector does not match the workspace provider.")
     try:
-        page = await connector.fetch(
-            entity_type,
-            connector.context,
-            limit=bounded_limit,
-            cursor=cursor,
-        )
+        page = await connector.fetch(entity_type, connector.context, limit=bounded_limit, cursor=cursor)
     except GenericRestError as exc:
         raise WorkspaceConnectorError(str(exc)) from None
     data = {"items": list(page.records), **dict(page.metadata)}
     data["has_more"] = page.has_more
     if page.next_cursor:
         data["next_cursor"] = page.next_cursor
-    return {
-        "provider": provider,
-        "entity_type": entity_type,
-        "mode": "read_only",
-        "data": data,
-    }
+    return {"provider": provider, "entity_type": entity_type, "mode": "read_only", "data": data}

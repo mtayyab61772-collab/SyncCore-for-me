@@ -1,4 +1,3 @@
-from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
@@ -21,23 +20,23 @@ class Settings(BaseSettings):
     auth_jwt_audience: str | None = None
 
     # Connector credential storage is disabled until explicitly configured.
-    # SECRET_ENCRYPTION_KEY must be base64 encoding of 32 random bytes.
     secret_store_backend: str = "disabled"
     secret_store_directory: str = str(Path.home() / ".nexafab-synccore" / "secrets")
     secret_encryption_key: str | None = None
 
-
-
     request_timeout_seconds: float = 30.0
 
     # Generic REST is disabled unless operators explicitly allow exact public API hostnames.
-    # Comma-separated; never use '*' or URL paths here.
     generic_rest_allowed_hosts_csv: str = Field(
         default="",
-        validation_alias=AliasChoices(
-            "SYNCCORE_GENERIC_REST_ALLOWED_HOSTS",
-            "generic_rest_allowed_hosts_csv",
-        ),
+        validation_alias=AliasChoices("SYNCCORE_GENERIC_REST_ALLOWED_HOSTS", "generic_rest_allowed_hosts_csv"),
+    )
+
+    # Exact installed distribution pins; format: provider=distribution@version;...
+    # This is deployment-admin configuration, never workspace/user input.
+    trusted_connector_plugins_csv: str = Field(
+        default="",
+        validation_alias=AliasChoices("SYNCCORE_TRUSTED_CONNECTOR_PLUGINS", "trusted_connector_plugins_csv"),
     )
 
     model_config = SettingsConfigDict(
@@ -46,6 +45,9 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+
+from functools import lru_cache
 
 
 @lru_cache

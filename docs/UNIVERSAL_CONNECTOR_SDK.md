@@ -2,99 +2,102 @@
 
 ## Purpose
 
-SyncCore is a vendor-neutral integration platform. Its central engine must not depend on a particular business application, vendor or API schema.
+SyncCore is a vendor-neutral integration platform. Its central engine must not depend on a particular business application, vendor or API schema. External authentication, endpoint paths, pagination, webhook signatures, rate limits, transport errors and data representations belong inside independent connector plugins.
 
-A connector plugin is the boundary between an external API and SyncCore's shared contracts. External authentication, endpoint paths, pagination, webhook signatures, rate limits, transport errors and data representations belong inside that plugin. Workspace isolation, credential ownership, canonical mapping, orchestration, idempotency, audit and execution policy belong to SyncCore.
-
-The SDK defines the integration contract; it does not automatically connect every SaaS product. An external system needs either a compatible Generic REST profile or a separately implemented and tested connector plugin.
+The SDK defines the integration contract; it does not automatically connect every SaaS product. An external system needs either a compatible Generic REST profile or a separately implemented and qualified connector plugin.
 
 ## Shared contract
 
-backend/app/core/connector_contracts.py defines:
-- ConnectionContext: workspace ID, connection ID, provider key, external account ID, non-secret configuration and an opaque credential reference.
-- ConnectionCheck: remote account verification result and granted scopes.
-- ConnectorPage: bounded records, pagination cursor and metadata.
-- ReadConnector: minimum verify_connection() and fetch() contract.
-- SchemaDiscoveryConnector: optional provider schema-discovery capability.
-- WebhookIngestionConnector: optional signature-verification and normalized webhook-parsing capability.
-- WriteConnector: optional destination-write protocol. Implementing it does not bypass execution authorization or safety gates.
-- ConnectorEventEnvelope: shared event shape for webhook and polling sources.
+`backend/app/core/connector_contracts.py` defines:
+- `ConnectionContext`: workspace ID, connection ID, provider key, external account ID, non-secret configuration and opaque credential reference.
+- `ConnectionCheck`: remote account verification and granted scopes.
+- `ConnectorPage`: bounded records, pagination cursor and metadata.
+- `ReadConnector`: required `verify_connection()` and `fetch()` contract.
+- Optional schema-discovery, webhook-ingestion, event and destination-write contracts.
 
-A connector returns provider-neutral results. It must never place credentials in logs, event envelopes, schema snapshots or audit metadata.
+Connector code must never place credentials in logs, event envelopes, schema snapshots or audit metadata.
 
-## Plugin registration
+## Trusted external package contract
 
-backend/app/core/connector_sdk.py defines:
-- ConnectorManifest: provider key, display name, category, semantic version, supported entities, authentication methods and declared capabilities.
-- ConnectorPluginRegistry: explicit registration of trusted connector factories.
-- Per-connection construction that verifies provider identity and multi-account safety, then passes an immutable credential mapping resolved by the server.
+The runtime discovers Python package entry points in the `synccore.connectors` group. An installed connector distribution declares one entry point whose **name is its normalized provider key** and whose loaded object is a zero-argument callable. Calling that callable returns an SDK `ConnectorPlugin` containing a `ConnectorManifest` and a connector factory.
 
-Plugins are registered by trusted application code at startup. SyncCore does not import arbitrary Python modules, execute uploaded code or trust a provider name submitted by a client.
+Example `pyproject.toml` for an independently maintained package:
 
-Example manifest:
+    [project.entry-points."synccore.connectors"]
+    example_crm = "example_synccore_plugin:build_plugin"
 
-    manifest = ConnectorManifest(
-        provider="example_crm",
-        display_name="Example CRM",
-        category="crm",
-        version="1.0.0",
-        entities=("contact", "company"),
-        auth_methods=("oauth2",),
-        capabilities=("read", "schema_discovery", "webhook_ingestion"),
-        multi_account_safe=True,
-    )
-    registry.register(manifest, build_example_crm_connector)
+Example plugin module:
 
-The factory receives a ConnectionContext and server-resolved workspace credentials only after membership and connection ownership checks.
+    from app.core.connector_sdk import ConnectorManifest, ConnectorPlugin
 
-## Shared event envelope
+    def build_plugin():
+        manifest = ConnectorManifest(
+            provider="example_crm",
+            display_name="Example CRM",
+            category="crm",
+            version="1.2.3",
+            entities=("contacts", "companies"),
+            auth_methods=("oauth2",),
+            capabilities=("read", "schema_discovery"),
+            multi_account_safe=True,
+        )
+        return ConnectorPlugin(manifest, build_connector)
 
-ConnectorEventEnvelope provides normalized transport fields independent of an external system: workspace and connection identity, provider and canonical entity type, external record identity and provider event identity, event type, source and schema version, occurrence and receive timestamps, trace ID, canonical payload and deterministic workspace-scoped idempotency key.
+The plugin's `build_connector(context, credentials)` factory receives a workspace-scoped context and an immutable mapping of server-resolved credentials. The package must implement the shared connector protocol. Plugin packages should depend on a separately published, versioned SDK distribution in production; the example imports illustrate the contract, not an invitation to copy SyncCore's application package into third-party projects.
 
-Non-canonical source information can be retained under an extensions object. Credentials, authorization headers and transport secrets must never be included.
+## Operator allowlist and trust boundary
 
-## Capability declarations
+No arbitrary package is loaded from a client request or workspace setting. Deployment administrators explicitly pin each permitted provider to an installed distribution name and exact distribution version using:
 
-Capabilities are explicit. A connector may support reads without writes, polling without webhooks, or schema discovery without bulk export. Read capability never implies write admission.
+    SYNCCORE_TRUSTED_CONNECTOR_PLUGINS=example_crm=example-synccore-plugin@1.2.3
 
-Capability identifiers include read, schema_discovery, webhook_ingestion, polling, write, bulk_read, idempotent_write, source_version and optimistic_concurrency.
+Multiple entries are separated by semicolons. The provider must match the entry-point name; the installed distribution name and version must match the configured pin; exactly one matching entry point must exist; and the returned plugin manifest must match the provider identity. Invalid or ambiguous configuration fails closed.
 
-A connector may only be shown as ready for capabilities it implements and has passed contract tests for.
+**Security boundary:** Python entry points execute package code inside the SyncCore backend process. The allowlist is an installation/trust control, not a sandbox. Only install reviewed packages from trusted sources, pin exact versions, protect the deployment environment file, and restart/redeploy after package or allowlist changes. Do not permit workspace users to install packages or edit this setting. Untrusted third-party code requires a separate process/container isolation design before it can be supported.
 
-## Security requirements
+## Registration and capability rules
+
+- Registration is explicit and duplicate provider keys are rejected.
+- Provider context must match the requested plugin.
+- Plugins must declare multi-account safety before they can be constructed for workspace connections.
+- Credentials are copied into an immutable mapping before being passed to the factory.
+- A write-capable manifest must declare read, idempotent write, source version and optimistic concurrency; the returned connector must also implement the destination-write contract.
+- A read capability never implies write admission. The universal execution authorization and safety gates remain mandatory.
+
+Capabilities include `read`, `schema_discovery`, `webhook_ingestion`, `polling`, `write`, `bulk_read`, `idempotent_write`, `source_version` and `optimistic_concurrency`.
+
+## Workspace and credential security
 
 1. Resolve secrets only through SyncCore's server-side credential resolver and configured secret store.
-2. Keep credentials out of ConnectionContext.configuration; that object is non-secret.
+2. Keep credentials out of `ConnectionContext.configuration`; that object is non-secret.
 3. Verify that the authenticated remote account matches the selected workspace connection.
 4. Enforce workspace, entity and operation scopes.
 5. Bound request size, page size, concurrency and provider rate.
 6. Verify webhook signatures and replay identity when webhooks are supported.
-7. Treat external record IDs as local to their source system. Never match IDs across systems without an approved semantic identity rule.
-8. Do not enable writes until provider schema, tenant binding, idempotency, atomic version/conflict checks and read-back reconciliation are qualified.
-9. Never blindly retry an unknown write outcome. Persist a reconciliation-required state.
-10. Test with mocked APIs and, where available, authorized sandbox accounts.
+7. Treat external record IDs as local to their source system.
+8. Do not enable writes until schema, tenant binding, idempotency, version/conflict checks and read-back reconciliation are qualified.
+9. Never blindly retry an unknown write outcome.
+10. Test against mocked APIs and authorized sandbox accounts.
 
-## Conformance tests
+## Conformance testing
 
-Each plugin should test credentials, remote account identity, bounded pagination, provider errors and rate limits, schema discovery, event signature/replay handling, canonical normalization, source-version behavior and destination-write safety where applicable.
+Every plugin should pass tests for manifest validity, credential handling, remote account identity, workspace isolation, bounded pagination, provider errors/rate limits, schema discovery, webhook signature/replay handling, canonical normalization, source-version behavior and destination-write safety where applicable.
 
-The SDK test suite covers manifest validation, duplicate registration, provider-context isolation, immutable credentials, shared protocol conformance and event-envelope validation/idempotency.
+The SyncCore test suite includes a trusted entry-point loader test suite for exact distribution/version allowlisting, duplicate and ambiguous entries, unapproved packages, manifest identity and plugin initialization failures.
 
 ## Current bundled connector scope
 
 | Connector | Code status | Scope |
 |---|---|---|
 | Generic REST | Bundled; read-only | Workspace credentials, operator-approved HTTPS hosts, configured relative entity paths, bounded JSON reads and schema discovery |
-| Additional application connectors | Not bundled | Must be independently implemented and registered as trusted SDK plugins |
+| External SDK plugins | Loader implemented; no external package currently approved/bundled | Only exact administrator-allowlisted installed distributions can be registered |
 
-Generic REST is registered only when SYNCCORE_GENERIC_REST_ALLOWED_HOSTS contains exact approved public DNS hostnames. It supports bearer tokens, API-key headers, HTTP Basic and OAuth2 client-credentials tokens acquired from a relative token path on the same approved host. OAuth2 credentials are resolved from the workspace secret store; access tokens are short-lived in-memory cache entries. Authorization-code and refresh-token grants are not implemented.
+Generic REST is registered only when `SYNCCORE_GENERIC_REST_ALLOWED_HOSTS` contains exact approved public DNS hostnames. It supports bearer tokens, API-key headers, HTTP Basic and OAuth2 client credentials. Requests are read-only GETs, bounded to 100 records and 5 MiB per response, block redirects, disable environment proxy inheritance and reject non-public DNS resolutions. These application checks do not replace production egress firewall rules.
 
-Requests are read-only GETs, bounded to 100 records and 5 MiB per response, use limit/offset paging, block redirects, disable environment proxy inheritance and reject non-public DNS resolutions. Token responses are bounded to 64 KiB. These application checks do not replace production egress firewall rules.
+## Current limitations and next work
 
-Generic REST schema discovery stores field names, observed types, schema hash/version and sample count, not record values or secrets.
-
-## Current limitations and extension path
-
-The current application startup registers the Generic REST baseline only. The SDK has an explicit trusted plugin registration API, but an external package discovery/install mechanism is not yet implemented. External plugins are therefore not automatically available until trusted application startup code registers their manifests and factories.
-
-The next extension work is to add that controlled plugin loading mechanism and qualify each connector separately. No external vendor is part of the bundled core, and no connector catalog entry should imply that a system is connectable before its plugin is installed, configured and verified.
+- No third-party connector package is currently installed and allowlisted in this deployment.
+- The loader is in-process and does not sandbox package code.
+- Plugin lifecycle operations (admin UI/API, health state, enable/disable, upgrade and removal workflows) are not implemented yet.
+- Package signature verification, hash pinning/lockfile enforcement and isolated worker execution remain production hardening items.
+- No external provider is considered connectable until its package is installed, approved, registered, configured and verified.
