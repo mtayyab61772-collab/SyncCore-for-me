@@ -29,5 +29,3 @@ def install_safe_validation_error_handler(app: FastAPI) -> None:
         RequestValidationError,
         safe_validation_exception_handler,
     )
-
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]

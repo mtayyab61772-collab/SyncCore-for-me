@@ -1,3 +1,4 @@
+import json
 import pytest
 import httpx
 from fastapi import FastAPI
@@ -6,9 +7,17 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import workspaces as workspace_api
 from app.config import Settings
+from app.connectors.salesforce_workspace import SALESFORCE_API_BASE
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.core.errors import install_safe_validation_error_handler
-from app.models import Base, IntegrationConnection, IntegrationCredentialAudit, Workspace, WorkspaceMember
+from app.models import (
+    Base,
+    IntegrationConnection,
+    IntegrationCredentialAudit,
+    SemanticSchemaSnapshot,
+    Workspace,
+    WorkspaceMember,
+)
 from app.services.secret_store import InMemorySecretStore
 from app.services.workspace_connectors import (
     WorkspaceConnectorError,
@@ -25,51 +34,6 @@ def _connection(provider, external_account_id, configuration=None):
     )
 
 
-def test_shopify_client_uses_only_selected_workspace_credentials():
-    settings = Settings(_env_file=None)
-    connection = _connection(
-        "shopify", "alpha.myshopify.com",
-        {"shop_domain": "alpha.myshopify.com"},
-    )
-    connector = build_workspace_connector(
-        connection,
-        {"client_id": "workspace-alpha-client", "client_secret": "workspace-alpha-secret"},
-        settings,
-    )
-    assert connector.settings.shopify_shop_domain == "alpha.myshopify.com"
-    assert connector.settings.shopify_client_id == "workspace-alpha-client"
-    assert connector.settings.shopify_client_secret == "workspace-alpha-secret"
-    # The process-wide settings object is not mutated by a workspace request.
-    assert settings.shopify_client_id is None
-    assert settings.shopify_client_secret is None
-
-
-def test_sap_client_uses_workspace_api_key_and_approved_sandbox():
-    settings = Settings(_env_file=None)
-    connector = build_workspace_connector(
-        _connection("sap_s4hana", "sap-sandbox-account"),
-        {"api_key": "workspace-specific-sap-key"},
-        settings,
-    )
-    assert connector.settings.sap_api_key == "workspace-specific-sap-key"
-    assert connector.settings.sap_sandbox_base_url == "https://sandbox.api.sap.com/s4hanacloud"
-    assert settings.sap_api_key is None
-
-
-@pytest.mark.parametrize(
-    "domain",
-    ["https://alpha.myshopify.com", "alpha.myshopify.com/path", "localhost", "alpha.myshopify.com:443"],
-)
-def test_shopify_workspace_domain_rejects_urls_paths_and_non_store_hosts(domain):
-    connection = _connection("shopify", domain, {"shop_domain": domain})
-    with pytest.raises(WorkspaceConnectorError):
-        build_workspace_connector(
-            connection,
-            {"client_id": "client", "client_secret": "secret"},
-            Settings(_env_file=None),
-        )
-
-
 @pytest.mark.asyncio
 async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -84,9 +48,9 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
         await session.flush()
         connection = IntegrationConnection(
             workspace_id=workspace.id,
-            provider="shopify",
-            external_account_id="alpha.myshopify.com",
-            configuration_json={"shop_domain": "alpha.myshopify.com"},
+            provider="woocommerce",
+            external_account_id="alpha.example.com",
+            configuration_json={"base_url": "https://alpha.example.com"},
             status="credentials_stored_unverified",
             sync_enabled=False,
         )
@@ -101,7 +65,7 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
         await session.flush()
         await secret_store.put(
             "synccore://workspace-alpha/connection-alpha",
-            {"client_id": "private-client-id", "client_secret": "private-client-secret"},
+            {"consumer_key": "private-consumer-key", "consumer_secret": "private-consumer-secret"},
         )
         connection.credential_ref = "synccore://workspace-alpha/connection-alpha"
         await session.commit()
@@ -120,9 +84,9 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
         return {
             "connected": True,
             "account_name": "Alpha Store",
-            "account_id": "alpha.myshopify.com",
-            "granted_scopes": ["read_products"],
-            "message": "Shopify connection verified with a read-only shop query.",
+            "account_id": "alpha.example.com",
+            "granted_scopes": ["read"],
+            "message": "Workspace connector verified with a read-only account query.",
         }
 
     async def fake_fetch(provider, connector, entity_type, *, limit=50, cursor=None):
@@ -161,9 +125,9 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
             payload = verified.json()
             assert payload["connected"] is True
             assert payload["status"] == "connected"
-            assert payload["granted_scopes"] == ["read_products"]
+            assert payload["granted_scopes"] == ["read"]
             assert payload["sync_enabled"] is False
-            assert "private-client-secret" not in verified.text
+            assert "private-consumer-secret" not in verified.text
 
             data_url = (
                 f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/products"
@@ -173,8 +137,8 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
             assert data.json()["data"]["items"][0]["id"] == "product-1"
             assert built
             assert built[-1][1] == {
-                "client_id": "private-client-id",
-                "client_secret": "private-client-secret",
+                "consumer_key": "private-consumer-key",
+                "consumer_secret": "private-consumer-secret",
             }
 
         async with session_factory() as session:
@@ -194,73 +158,675 @@ async def test_workspace_verify_and_read_routes_use_scoped_credentials(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_shopify_verification_confirms_the_returned_store_identity(monkeypatch):
-    from app.connectors.shopify import ShopifyConnector
-    from app.services.workspace_connectors import verify_workspace_connector
+async def test_woocommerce_workspace_api_verification_read_and_schema_discovery(monkeypatch):
+    from app.connectors.woocommerce_workspace import WooCommerceWorkspaceAdapter
 
-    connector = build_workspace_connector(
-        _connection("shopify", "alpha.myshopify.com"),
-        {"client_id": "workspace-client", "client_secret": "workspace-secret"},
-        Settings(_env_file=None),
-    )
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    secret_store = InMemorySecretStore()
 
-    async def matching_shop(self):
-        return {
-            "shop": {"name": "Alpha Store", "domain": "alpha.myshopify.com"},
-            "granted_scopes": ["read_products"],
-        }
+    async with session_factory() as session:
+        workspace = Workspace(name="Woo API Workspace", slug="woo-api-workspace")
+        session.add(workspace)
+        await session.flush()
+        connection = IntegrationConnection(
+            workspace_id=workspace.id,
+            provider="woocommerce",
+            external_account_id="shop.example.com",
+            configuration_json={"base_url": "https://shop.example.com"},
+            status="credentials_stored_unverified",
+            sync_enabled=False,
+        )
+        session.add(connection)
+        session.add(WorkspaceMember(
+            workspace_id=workspace.id,
+            identity_provider="test-issuer",
+            external_user_id="woo-api-owner",
+            role="owner",
+            status="active",
+        ))
+        await session.flush()
+        credential_ref = "synccore://workspace-woo-api/connection-1"
+        await secret_store.put(
+            credential_ref,
+            {"consumer_key": "ck_workspace_only", "consumer_secret": "cs_workspace_only"},
+        )
+        connection.credential_ref = credential_ref
+        await session.commit()
+        workspace_id = workspace.id
+        connection_id = connection.id
 
-    monkeypatch.setattr(ShopifyConnector, "get_shop_and_scopes", matching_shop)
-    verified = await verify_workspace_connector("shopify", connector)
-    assert verified["connected"] is True
-    assert verified["account_id"] == "alpha.myshopify.com"
-    assert verified["granted_scopes"] == ["read_products"]
+    async def override_db():
+        async with session_factory() as session:
+            yield session
 
-    async def different_shop(self):
-        return {
-            "shop": {"name": "Other Store", "domain": "other.myshopify.com"},
-            "granted_scopes": [],
-        }
+    async def override_identity():
+        return AuthenticatedIdentity(subject="woo-api-owner", issuer="test-issuer")
 
-    monkeypatch.setattr(ShopifyConnector, "get_shop_and_scopes", different_shop)
-    with pytest.raises(WorkspaceConnectorError, match="did not match"):
-        await verify_workspace_connector("shopify", connector)
+    async def allow_public_dns(self):
+        return None
+
+    async def fake_get_page(self, entity_type, *, page, limit):
+        assert entity_type in {"products", "orders"}
+        assert limit <= 25
+        return (
+            [{
+                "id": 712,
+                "name": "Private product sample value",
+                "price": "88.50",
+                "nested": {"supplier_code": "SECRET-SAMPLE-VALUE"},
+            }],
+            1,
+            False,
+        )
+
+    monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
+    monkeypatch.setattr(WooCommerceWorkspaceAdapter, "_assert_public_dns", allow_public_dns)
+    monkeypatch.setattr(WooCommerceWorkspaceAdapter, "_get_page", fake_get_page)
+
+    app = FastAPI()
+    install_safe_validation_error_handler(app)
+    app.include_router(workspace_api.router)
+    app.dependency_overrides[workspace_api.get_db_session] = override_db
+    app.dependency_overrides[get_current_identity] = override_identity
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            verify_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify"
+            )
+            verified = await client.post(verify_url)
+            assert verified.status_code == 200, verified.text
+            verify_payload = verified.json()
+            assert verify_payload["connected"] is True
+            assert verify_payload["status"] == "connected"
+            assert verify_payload["account_id"] == "shop.example.com"
+            assert verify_payload["sync_enabled"] is False
+            assert "cs_workspace_only" not in verified.text
+
+            data_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/products"
+            )
+            read_result = await client.get(data_url, params={"limit": 25})
+            assert read_result.status_code == 200, read_result.text
+            assert read_result.json()["mode"] == "read_only"
+            assert read_result.json()["data"]["items"][0]["id"] == 712
+
+            schema_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/schemas/products/discover"
+            )
+            schema_result = await client.post(schema_url)
+            assert schema_result.status_code == 201, schema_result.text
+            schema_payload = schema_result.json()
+            assert schema_payload["provider"] == "woocommerce"
+            assert schema_payload["entity_type"] == "products"
+            assert schema_payload["schema"]["sample_values_persisted"] is False
+            assert schema_payload["source_metadata"]["sample_values_persisted"] is False
+            assert schema_payload["field_count"] >= 4
+            schema_text = str(schema_payload["schema"])
+            assert "Private product sample value" not in schema_text
+            assert "88.50" not in schema_text
+            assert "SECRET-SAMPLE-VALUE" not in schema_text
+
+        async with session_factory() as session:
+            saved_connection = await session.get(IntegrationConnection, connection_id)
+            assert saved_connection.status == "connected"
+            assert saved_connection.sync_enabled is False
+            snapshots = (
+                await session.scalars(
+                    select(SemanticSchemaSnapshot).where(
+                        SemanticSchemaSnapshot.integration_connection_id == connection_id
+                    )
+                )
+            ).all()
+            assert len(snapshots) == 1
+            stored_schema = snapshots[0].schema_json
+            assert "Private product sample value" not in str(stored_schema)
+            assert "88.50" not in str(stored_schema)
+            assert "SECRET-SAMPLE-VALUE" not in str(stored_schema)
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_workspace_read_service_uses_existing_read_only_connector_methods(monkeypatch):
-    from app.connectors.sap_s4hana import SAPS4HANAConnector
-    from app.connectors.shopify import ShopifyConnector
-    from app.services.workspace_connectors import fetch_workspace_data
+async def test_erpnext_workspace_api_verification_read_and_schema_discovery(monkeypatch):
+    from app.connectors.erpnext_workspace import ERPNextWorkspaceAdapter
 
-    shopify = ShopifyConnector(Settings(_env_file=None))
-    observed = {}
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    secret_store = InMemorySecretStore()
 
-    async def fake_products(*, first, after):
-        observed.update({"first": first, "after": after})
-        return {"items": [{"id": "shopify-product"}], "count": 1}
+    async with session_factory() as session:
+        workspace = Workspace(name="ERPNext API Workspace", slug="erpnext-api-workspace")
+        session.add(workspace)
+        await session.flush()
+        connection = IntegrationConnection(
+            workspace_id=workspace.id,
+            provider="erpnext",
+            external_account_id="erp.example.com",
+            configuration_json={"base_url": "https://erp.example.com"},
+            status="credentials_stored_unverified",
+            sync_enabled=False,
+        )
+        session.add(connection)
+        session.add(WorkspaceMember(
+            workspace_id=workspace.id,
+            identity_provider="test-issuer",
+            external_user_id="erpnext-api-owner",
+            role="owner",
+            status="active",
+        ))
+        await session.flush()
+        credential_ref = "synccore://workspace-erpnext-api/connection-1"
+        await secret_store.put(
+            credential_ref,
+            {"api_key": "workspace-api-key", "api_secret": "workspace-api-secret"},
+        )
+        connection.credential_ref = credential_ref
+        await session.commit()
+        workspace_id = workspace.id
+        connection_id = connection.id
 
-    monkeypatch.setattr(shopify, "get_products", fake_products)
-    shopify_result = await fetch_workspace_data(
-        "shopify", shopify, "products", limit=17, cursor="cursor-17"
+    async def override_db():
+        async with session_factory() as session:
+            yield session
+
+    async def override_identity():
+        return AuthenticatedIdentity(subject="erpnext-api-owner", issuer="test-issuer")
+
+    async def fake_get_json(self, path, *, params=None):
+        if path == "api/method/frappe.auth.get_logged_user":
+            return {"message": "integration-user@example.com"}
+        assert path == "api/resource/Item"
+        assert params is not None
+        assert json.loads(params["fields"])[0] == "name"
+        return {
+            "data": [{
+                "name": "ITEM-PRIVATE-001",
+                "item_name": "ERP Sample Confidential Product",
+                "standard_rate": 77.50,
+                "custom_internal_note": "PRIVATE-NOTE",
+            }]
+        }
+
+    monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
+    monkeypatch.setattr(ERPNextWorkspaceAdapter, "_get_json", fake_get_json)
+
+    app = FastAPI()
+    install_safe_validation_error_handler(app)
+    app.include_router(workspace_api.router)
+    app.dependency_overrides[workspace_api.get_db_session] = override_db
+    app.dependency_overrides[get_current_identity] = override_identity
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            verify_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify"
+            )
+            verified = await client.post(verify_url)
+            assert verified.status_code == 200, verified.text
+            assert verified.json()["connected"] is True
+            assert verified.json()["status"] == "connected"
+            assert verified.json()["account_id"] == "erp.example.com"
+            assert verified.json()["sync_enabled"] is False
+            assert "workspace-api-secret" not in verified.text
+
+            data_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/product"
+            )
+            read_result = await client.get(data_url, params={"limit": 25})
+            assert read_result.status_code == 200, read_result.text
+            assert read_result.json()["mode"] == "read_only"
+            assert read_result.json()["data"]["items"][0]["name"] == "ITEM-PRIVATE-001"
+
+            schema_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/schemas/product/discover"
+            )
+            schema_result = await client.post(schema_url)
+            assert schema_result.status_code == 201, schema_result.text
+            schema_payload = schema_result.json()
+            assert schema_payload["provider"] == "erpnext"
+            assert schema_payload["entity_type"] == "product"
+            assert schema_payload["schema"]["sample_values_persisted"] is False
+            assert schema_payload["source_metadata"]["sample_values_persisted"] is False
+            schema_text = str(schema_payload["schema"])
+            assert "ERP Sample Confidential Product" not in schema_text
+            assert "77.50" not in schema_text
+            assert "PRIVATE-NOTE" not in schema_text
+
+        async with session_factory() as session:
+            saved_connection = await session.get(IntegrationConnection, connection_id)
+            assert saved_connection.status == "connected"
+            assert saved_connection.sync_enabled is False
+            snapshots = (
+                await session.scalars(
+                    select(SemanticSchemaSnapshot).where(
+                        SemanticSchemaSnapshot.integration_connection_id == connection_id
+                    )
+                )
+            ).all()
+            assert len(snapshots) == 1
+            assert "ERP Sample Confidential Product" not in str(snapshots[0].schema_json)
+            assert "77.50" not in str(snapshots[0].schema_json)
+            assert "PRIVATE-NOTE" not in str(snapshots[0].schema_json)
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hubspot_workspace_api_verification_read_and_schema_discovery(monkeypatch):
+    from app.connectors.hubspot_workspace import HubSpotWorkspaceAdapter
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    secret_store = InMemorySecretStore()
+
+    async with session_factory() as session:
+        workspace = Workspace(name="HubSpot API Workspace", slug="hubspot-api-workspace")
+        session.add(workspace)
+        await session.flush()
+        connection = IntegrationConnection(
+            workspace_id=workspace.id,
+            provider="hubspot",
+            external_account_id="12345678",
+            configuration_json={},
+            status="credentials_stored_unverified",
+            sync_enabled=False,
+        )
+        session.add(connection)
+        session.add(WorkspaceMember(
+            workspace_id=workspace.id,
+            identity_provider="test-issuer",
+            external_user_id="hubspot-api-owner",
+            role="owner",
+            status="active",
+        ))
+        await session.flush()
+        credential_ref = "synccore://workspace-hubspot-api/connection-1"
+        await secret_store.put(
+            credential_ref,
+            {"private_app_token": "pat-workspace-only-secret"},
+        )
+        connection.credential_ref = credential_ref
+        await session.commit()
+        workspace_id = workspace.id
+        connection_id = connection.id
+
+    async def override_db():
+        async with session_factory() as session:
+            yield session
+
+    async def override_identity():
+        return AuthenticatedIdentity(subject="hubspot-api-owner", issuer="test-issuer")
+
+    async def fake_get_page(self, entity_type, *, after=None, limit=100):
+        assert entity_type in {"contact", "company"}
+        assert limit <= 100
+        return (
+            [{
+                "id": "9988",
+                "properties": {
+                    "email": "private-sample@example.com",
+                    "firstname": "Private Person",
+                    "custom_private": "NEVER-STORE",
+                },
+            }],
+            None,
+        )
+
+    monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
+    monkeypatch.setattr(HubSpotWorkspaceAdapter, "_get_page", fake_get_page)
+
+    app = FastAPI()
+    install_safe_validation_error_handler(app)
+    app.include_router(workspace_api.router)
+    app.dependency_overrides[workspace_api.get_db_session] = override_db
+    app.dependency_overrides[get_current_identity] = override_identity
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            verify_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify"
+            )
+            verified = await client.post(verify_url)
+            assert verified.status_code == 200, verified.text
+            assert verified.json()["connected"] is True
+            assert verified.json()["status"] == "connected"
+            assert verified.json()["account_id"] == "12345678"
+            assert verified.json()["sync_enabled"] is False
+            assert "pat-workspace-only-secret" not in verified.text
+
+            data_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/contact"
+            )
+            read_result = await client.get(data_url, params={"limit": 25})
+            assert read_result.status_code == 200, read_result.text
+            assert read_result.json()["mode"] == "read_only"
+            assert read_result.json()["data"]["items"][0]["id"] == "9988"
+
+            schema_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/schemas/contact/discover"
+            )
+            schema_result = await client.post(schema_url)
+            assert schema_result.status_code == 201, schema_result.text
+            payload = schema_result.json()
+            assert payload["provider"] == "hubspot"
+            assert payload["entity_type"] == "contact"
+            assert payload["schema"]["sample_values_persisted"] is False
+            assert payload["source_metadata"]["sample_values_persisted"] is False
+            saved_text = str(payload["schema"])
+            assert "private-sample@example.com" not in saved_text
+            assert "Private Person" not in saved_text
+            assert "NEVER-STORE" not in saved_text
+
+        async with session_factory() as session:
+            saved_connection = await session.get(IntegrationConnection, connection_id)
+            assert saved_connection.status == "connected"
+            assert saved_connection.sync_enabled is False
+            snapshots = (
+                await session.scalars(
+                    select(SemanticSchemaSnapshot).where(
+                        SemanticSchemaSnapshot.integration_connection_id == connection_id
+                    )
+                )
+            ).all()
+            assert len(snapshots) == 1
+            snapshot_text = str(snapshots[0].schema_json)
+            assert "private-sample@example.com" not in snapshot_text
+            assert "Private Person" not in snapshot_text
+            assert "NEVER-STORE" not in snapshot_text
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_hubspot_workspace_api_verification_read_and_schema_discovery(monkeypatch):
+    from app.connectors.hubspot_workspace import HubSpotWorkspaceAdapter
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    secret_store = InMemorySecretStore()
+
+    async with session_factory() as session:
+        workspace = Workspace(name="HubSpot Lifecycle", slug="hubspot-lifecycle")
+        session.add(workspace)
+        await session.flush()
+        connection = IntegrationConnection(
+            workspace_id=workspace.id,
+            provider="hubspot",
+            external_account_id="12345678",
+            configuration_json={},
+            status="credentials_stored_unverified",
+            sync_enabled=False,
+        )
+        session.add(connection)
+        session.add(WorkspaceMember(
+            workspace_id=workspace.id,
+            identity_provider="test-issuer",
+            external_user_id="hubspot-lifecycle-owner",
+            role="owner",
+            status="active",
+        ))
+        await session.flush()
+        credential_ref = "synccore://hubspot-lifecycle/connection-1"
+        await secret_store.put(
+            credential_ref,
+            {"private_app_token": "pat-hubspot-private-secret"},
+        )
+        connection.credential_ref = credential_ref
+        await session.commit()
+        workspace_id = workspace.id
+        connection_id = connection.id
+
+    async def override_db():
+        async with session_factory() as session:
+            yield session
+
+    async def override_identity():
+        return AuthenticatedIdentity(
+            subject="hubspot-lifecycle-owner", issuer="test-issuer"
+        )
+
+    async def fake_get_page(self, entity_type, *, after=None, limit=100):
+        assert entity_type in {"contact", "company"}
+        assert limit <= 100
+        return (
+            [{
+                "id": "4455",
+                "properties": {
+                    "email": "private@example.com",
+                    "firstname": "Private Contact",
+                    "secret_marker": "DO-NOT-PERSIST",
+                },
+            }],
+            None,
+        )
+
+    monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
+    monkeypatch.setattr(HubSpotWorkspaceAdapter, "_get_page", fake_get_page)
+
+    app = FastAPI()
+    install_safe_validation_error_handler(app)
+    app.include_router(workspace_api.router)
+    app.dependency_overrides[workspace_api.get_db_session] = override_db
+    app.dependency_overrides[get_current_identity] = override_identity
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            verify_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify"
+            )
+            verified = await client.post(verify_url)
+            assert verified.status_code == 200, verified.text
+            assert verified.json()["connected"] is True
+            assert verified.json()["status"] == "connected"
+            assert verified.json()["account_id"] == "12345678"
+            assert verified.json()["sync_enabled"] is False
+            assert "pat-hubspot-private-secret" not in verified.text
+
+            data_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/contact"
+            )
+            read_result = await client.get(data_url, params={"limit": 25})
+            assert read_result.status_code == 200, read_result.text
+            assert read_result.json()["mode"] == "read_only"
+            assert read_result.json()["data"]["items"][0]["id"] == "4455"
+
+            schema_url = (
+                f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/schemas/contact/discover"
+            )
+            schema_result = await client.post(schema_url)
+            assert schema_result.status_code == 201, schema_result.text
+            payload = schema_result.json()
+            assert payload["provider"] == "hubspot"
+            assert payload["entity_type"] == "contact"
+            assert payload["schema"]["sample_values_persisted"] is False
+            assert payload["source_metadata"]["sample_values_persisted"] is False
+            assert "private@example.com" not in str(payload["schema"])
+            assert "Private Contact" not in str(payload["schema"])
+            assert "DO-NOT-PERSIST" not in str(payload["schema"])
+
+        async with session_factory() as session:
+            saved_connection = await session.get(IntegrationConnection, connection_id)
+            assert saved_connection.status == "connected"
+            assert saved_connection.sync_enabled is False
+            snapshots = (
+                await session.scalars(
+                    select(SemanticSchemaSnapshot).where(
+                        SemanticSchemaSnapshot.integration_connection_id == connection_id
+                    )
+                )
+            ).all()
+            assert len(snapshots) == 1
+            persisted = str(snapshots[0].schema_json)
+            assert "private@example.com" not in persisted
+            assert "Private Contact" not in persisted
+            assert "DO-NOT-PERSIST" not in persisted
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_salesforce_workspace_api_verify_read_and_describe_schema(monkeypatch):
+    from app.connectors.salesforce_workspace import (
+        SALESFORCE_API_BASE,
+        SalesforceWorkspaceAdapter,
     )
-    assert observed == {"first": 17, "after": "cursor-17"}
-    assert shopify_result["mode"] == "read_only"
-    assert shopify_result["data"]["items"][0]["id"] == "shopify-product"
 
-    sap = SAPS4HANAConnector(Settings(_env_file=None, sap_api_key="workspace-sap-key"))
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    secret_store = InMemorySecretStore()
 
-    async def fake_collection(resource, *, top):
-        observed.update({"resource": resource, "top": top})
-        return {"items": [{"Product": "SAP-001"}], "read_only": True}
+    async with session_factory() as session:
+        workspace = Workspace(name="Salesforce API Workspace", slug="salesforce-api-workspace")
+        session.add(workspace)
+        await session.flush()
+        connection = IntegrationConnection(
+            workspace_id=workspace.id,
+            provider="salesforce",
+            external_account_id="acme.my.salesforce.com",
+            configuration_json={"instance_url": "https://acme.my.salesforce.com"},
+            status="credentials_stored_unverified",
+            sync_enabled=False,
+        )
+        session.add(connection)
+        session.add(WorkspaceMember(
+            workspace_id=workspace.id,
+            identity_provider="test-issuer",
+            external_user_id="salesforce-api-owner",
+            role="owner",
+            status="active",
+        ))
+        await session.flush()
+        credential_ref = "synccore://salesforce-api-workspace/connection-1"
+        await secret_store.put(
+            credential_ref,
+            {"access_token": "workspace-salesforce-access-token"},
+        )
+        connection.credential_ref = credential_ref
+        await session.commit()
+        workspace_id = workspace.id
+        connection_id = connection.id
 
-    monkeypatch.setattr(sap, "get_collection", fake_collection)
-    sap_result = await fetch_workspace_data(
-        "sap_s4hana", sap, "products", limit=23
-    )
-    assert observed["resource"] == "products"
-    assert observed["top"] == 23
-    assert sap_result["data"]["items"][0]["Product"] == "SAP-001"
-    assert sap_result["mode"] == "read_only"
+    async def override_db():
+        async with session_factory() as session:
+            yield session
 
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
+    async def override_identity():
+        return AuthenticatedIdentity(subject="salesforce-api-owner", issuer="test-issuer")
+
+    async def fake_get_json(self, path, *, params=None):
+        if path.endswith("/"):
+            return {
+                "sobjects": f"{SALESFORCE_API_BASE}/sobjects",
+                "query": f"{SALESFORCE_API_BASE}/query",
+            }
+        if path.endswith("/query"):
+            assert params is not None
+            assert "FROM Contact" in params["q"]
+            return {
+                "totalSize": 1,
+                "done": True,
+                "records": [{
+                    "Id": "003Private",
+                    "FirstName": "Hidden Contact",
+                    "Email": "hidden@example.com",
+                }],
+            }
+        if path.endswith("/sobjects/Contact/describe"):
+            return {
+                "fields": [
+                    {"name": "Id", "type": "id", "label": "Contact ID", "nillable": False},
+                    {"name": "FirstName", "type": "string", "label": "First Name", "nillable": True},
+                    {"name": "Email", "type": "email", "label": "Email", "nillable": True},
+                    {"name": "Secret_Field__c", "type": "string", "label": "Internal Secret", "nillable": True},
+                ]
+            }
+        raise AssertionError(f"Unexpected Salesforce route: {path}")
+
+    monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
+    monkeypatch.setattr(SalesforceWorkspaceAdapter, "_get_json", fake_get_json)
+
+    app = FastAPI()
+    install_safe_validation_error_handler(app)
+    app.include_router(workspace_api.router)
+    app.dependency_overrides[workspace_api.get_db_session] = override_db
+    app.dependency_overrides[get_current_identity] = override_identity
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            verify_url = f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/verify"
+            verified = await client.post(verify_url)
+            assert verified.status_code == 200, verified.text
+            assert verified.json()["connected"] is True
+            assert verified.json()["status"] == "connected"
+            assert verified.json()["account_id"] == "acme.my.salesforce.com"
+            assert verified.json()["sync_enabled"] is False
+            assert "workspace-salesforce-access-token" not in verified.text
+
+            data_url = f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/data/contact"
+            data_result = await client.get(data_url, params={"limit": 25})
+            assert data_result.status_code == 200, data_result.text
+            assert data_result.json()["mode"] == "read_only"
+            assert data_result.json()["data"]["items"][0]["Id"] == "003Private"
+
+            schema_url = f"/api/v1/workspaces/{workspace_id}/connections/{connection_id}/schemas/contact/discover"
+            schema_result = await client.post(schema_url)
+            assert schema_result.status_code == 201, schema_result.text
+            schema_payload = schema_result.json()
+            assert schema_payload["provider"] == "salesforce"
+            assert schema_payload["sample_count"] == 0
+            assert schema_payload["schema"]["sample_values_persisted"] is False
+            schema_text = str(schema_payload["schema"])
+            assert "Hidden Contact" not in schema_text
+            assert "hidden@example.com" not in schema_text
+            assert "Internal Secret" not in schema_text
+
+        async with session_factory() as session:
+            saved_connection = await session.get(IntegrationConnection, connection_id)
+            assert saved_connection.status == "connected"
+            assert saved_connection.sync_enabled is False
+            snapshots = (
+                await session.scalars(
+                    select(SemanticSchemaSnapshot).where(
+                        SemanticSchemaSnapshot.integration_connection_id == connection_id
+                    )
+                )
+            ).all()
+            assert len(snapshots) == 1
+            persisted = str(snapshots[0].schema_json)
+            assert "Hidden Contact" not in persisted
+            assert "hidden@example.com" not in persisted
+            assert "Internal Secret" not in persisted
+    finally:
+        app.dependency_overrides.clear()
+        await engine.dispose()

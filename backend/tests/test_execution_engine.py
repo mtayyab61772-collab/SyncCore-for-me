@@ -16,7 +16,7 @@ def test_execution_attempt_key_is_stable_and_mode_scoped():
 
 def test_dry_run_never_calls_provider_or_writes_data():
     result = build_attempt_result(
-        mode="dry_run", provider="shopify", operation_id="operation-1",
+        mode="dry_run", provider="generic_rest", operation_id="operation-1",
         idempotency_key="a" * 64, payload_hash="b" * 64,
     )
     assert result["status"] == "dry_run_completed"
@@ -27,7 +27,7 @@ def test_dry_run_never_calls_provider_or_writes_data():
 
 def test_live_execution_fails_closed_without_verified_write_adapter():
     result = build_attempt_result(
-        mode="execute", provider="sap_s4hana", operation_id="operation-1",
+        mode="execute", provider="woocommerce", operation_id="operation-1",
         idempotency_key="a" * 64, payload_hash="b" * 64,
     )
     assert result["status"] == "blocked"
@@ -46,7 +46,7 @@ def test_attempt_key_does_not_change_when_approval_is_renewed():
     assert first == renewed
 
 
-def test_attempt_key_changes_when_operator_enables_shopify_adapter():
+def test_attempt_key_changes_when_destination_adapter_admission_changes():
     base = dict(
         workspace_id="workspace-1", operation_id="operation-1",
         authorization_id="approval-1", idempotency_key="a" * 64,

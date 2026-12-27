@@ -1,5 +1,3 @@
-[Reading 74 lines from start (total: 74 lines, 0 remaining)]
-
 # NEXAFAB SyncCore — SAP read-only roadmap
 
 ## Operating constraint

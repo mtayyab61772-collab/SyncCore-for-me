@@ -44,16 +44,6 @@ def build_workspace_mapping_rules(
         )
         for row in rows
     ]
-    # Persisted profiles created before the single-variant SKU projection may
-    # not contain this curated connector DTO rule. Add it only when the workspace
-    # has not explicitly created a product.sku rule of its own.
-    if provider.strip().lower() == "shopify" and not any(
-        rule.concept_id == "product.sku" for rule in mapped_rules
-    ):
-        mapped_rules.extend(
-            rule for rule in get_default_product_rules(provider)
-            if rule.rule_id == "shopify-connector-single-variant-sku-v1"
-        )
     return mapped_rules
 
 
@@ -66,21 +56,8 @@ def _record_id(record: dict[str, Any]) -> str | None:
 
 
 def _prepare_product_record(provider: str, record: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Project only unambiguous source fields into the current Product v1 model."""
-    prepared = dict(record)
-    multi_variant = False
-    if provider.strip().lower() == "shopify":
-        variants = record.get("variants") or []
-        if isinstance(variants, list) and len(variants) == 1 and isinstance(variants[0], dict):
-            # Product v1 holds one SKU. Never collapse a multi-variant product to
-            # the first variant because that would lose product identity.
-            prepared["sku"] = variants[0].get("sku")
-            prepared["SKU"] = variants[0].get("sku")
-        elif isinstance(variants, list) and len(variants) > 1:
-            multi_variant = True
-            prepared.pop("sku", None)
-            prepared.pop("SKU", None)
-    return prepared, multi_variant
+    """Preserve the provider DTO; mappings define its canonical interpretation."""
+    return dict(record), False
 
 
 def map_product_records(
@@ -88,7 +65,7 @@ def map_product_records(
     records: list[dict[str, Any]],
     rules: list[MappingRule],
 ) -> list[tuple[dict[str, Any], MappingResult, str | None]]:
-    """Map provider DTOs into canonical Product v1 with safe Shopify projection."""
+    """Map provider DTOs into canonical Product v1 using approved rules."""
     engine = SemanticMappingEngine()
     mapped: list[tuple[dict[str, Any], MappingResult, str | None]] = []
     for record in records:
@@ -100,14 +77,6 @@ def map_product_records(
             source_record_id=identifier,
             rules=rules,
         )
-        if multi_variant:
-            result.issues.append(MappingIssue(
-                code="MULTI_VARIANT_PRODUCT_NOT_SUPPORTED_IN_PRODUCT_V1",
-                severity="warning",
-                source_path="variants",
-                message="Product v1 represents one SKU. This multi-variant Shopify product requires a variant-aware canonical contract.",
-            ))
-            result.status = "needs_review"
         sku = None
         if result.status != "invalid" and result.canonical is not None:
             sku_value = result.canonical.product.sku

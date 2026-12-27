@@ -1,5 +1,3 @@
-[Reading 81 lines from start (total: 81 lines, 0 remaining)]
-
 # SyncCore Expansion — Phase 1 Foundation
 
 Date: 12 December 2026

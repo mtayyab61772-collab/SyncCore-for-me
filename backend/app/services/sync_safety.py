@@ -20,8 +20,8 @@ def stable_hash(value: Any) -> str:
 
 
 def build_target_snapshot_hash(*, provider: str, canonical_snapshot: Any, provider_version: str | None) -> str:
-    """Fingerprint canonical target data and, for Shopify, its provider version."""
-    if provider.strip().lower() == "shopify":
+    """Fingerprint canonical target data and any provider version the adapter exposes."""
+    if provider_version is not None:
         return stable_hash({
             "canonical_snapshot": canonical_snapshot,
             "provider_version": provider_version,

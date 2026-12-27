@@ -1,5 +1,3 @@
-[Reading 90 lines from start (total: 90 lines, 0 remaining)]
-
 # SAP S/4HANA Cloud integration
 
 NEXAFAB SyncCore currently connects to SAP's shared Business Accelerator Hub sandbox. This is a public sample environment, not a private NEXAFAB tenant or a customer's production system. The connection is explicitly read-only.

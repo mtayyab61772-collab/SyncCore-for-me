@@ -17,10 +17,10 @@ from app.models import WorkspaceSyncExecutionTargetLock
 
 
 class TargetExecutionLockError(RuntimeError):
-    """A target-product mutex could not be acquired."""
+    """A target-record mutex could not be acquired."""
 
 
-async def acquire_shopify_target_lock(
+async def acquire_target_execution_lock(
     session: AsyncSession,
     *,
     workspace_id: UUID,
@@ -56,5 +56,5 @@ async def acquire_shopify_target_lock(
         WorkspaceSyncExecutionTargetLock.target_record_id == target_record_id,
     ).with_for_update())
     if row is None:
-        raise TargetExecutionLockError("Shopify target execution lock could not be acquired.")
+        raise TargetExecutionLockError("Target execution lock could not be acquired.")
     return row

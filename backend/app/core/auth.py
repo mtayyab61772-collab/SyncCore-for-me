@@ -1,5 +1,3 @@
-[Reading 73 lines from start (total: 73 lines, 0 remaining)]
-
 """Fail-closed verification for externally issued SyncCore access tokens."""
 import base64
 import hashlib

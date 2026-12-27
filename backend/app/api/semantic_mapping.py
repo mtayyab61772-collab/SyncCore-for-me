@@ -10,9 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
-from app.connectors.sap_s4hana import SAPAPIError, SAPS4HANAConnector
-from app.connectors.shopify import ShopifyAPIError, ShopifyConnector
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -23,27 +20,31 @@ from app.models import (
     WorkspaceMember,
 )
 from app.semantic_mapping.catalog import DEFAULT_CONCEPT_REGISTRY
+from app.semantic_mapping.entity_catalog import DEFAULT_ENTITY_REGISTRY
 from app.semantic_mapping.engine import SemanticMappingEngine
 from app.semantic_mapping.rules import (
-    DEFAULT_PRODUCT_RULES,
     MappingRule,
     TransformOperation,
 )
-from app.services.schema_discovery import discover_schema
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/semantic-mapping", tags=["semantic-mapping"])
-
-_settings = get_settings()
-shopify_connector = ShopifyConnector(_settings)
-sap_connector = SAPS4HANAConnector(_settings)
 
 
 class MappingRuleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    entity_type: str = Field(default="product", min_length=2, max_length=40)
     source_path: str = Field(min_length=1, max_length=255)
     concept_id: str = Field(min_length=1, max_length=160)
     transforms: tuple[TransformOperation, ...] = ()
+
+    @field_validator("entity_type")
+    @classmethod
+    def normalize_entity_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not normalized or not normalized.replace("_", "").isalnum():
+            raise ValueError("A normalized canonical entity type is required.")
+        return normalized
     value_map: dict[str, Any] | None = None
     description: str = Field(default="", max_length=1000)
 
@@ -156,101 +157,6 @@ async def _ensure_concepts(session: AsyncSession) -> None:
     await session.flush()
 
 
-async def _ensure_provider_rules(
-    workspace_id: UUID,
-    provider: str,
-    actor_id: str,
-    session: AsyncSession,
-) -> list[SemanticMappingRuleRecord]:
-    rows = list((await session.scalars(
-        select(SemanticMappingRuleRecord).where(
-            SemanticMappingRuleRecord.workspace_id == workspace_id,
-            SemanticMappingRuleRecord.provider == provider,
-            SemanticMappingRuleRecord.entity_type == "product",
-        ).order_by(SemanticMappingRuleRecord.created_at.asc())
-    )).all())
-    if rows:
-        return rows
-
-    for rule in DEFAULT_PRODUCT_RULES:
-        if rule.provider != provider:
-            continue
-        session.add(SemanticMappingRuleRecord(
-            workspace_id=workspace_id,
-            provider=provider,
-            entity_type=rule.entity_type,
-            source_path=rule.source_path,
-            concept_id=rule.concept_id,
-            transforms_json=list(rule.transforms),
-            value_map_json=rule.value_map,
-            approved=rule.approved,
-            approval_status="approved" if rule.approved else "pending",
-            version=1,
-            description=rule.description,
-            created_by=actor_id,
-            approved_by=actor_id if rule.approved else None,
-            approved_at=datetime.now(timezone.utc) if rule.approved else None,
-        ))
-    await session.flush()
-    return list((await session.scalars(
-        select(SemanticMappingRuleRecord).where(
-            SemanticMappingRuleRecord.workspace_id == workspace_id,
-            SemanticMappingRuleRecord.provider == provider,
-            SemanticMappingRuleRecord.entity_type == "product",
-        ).order_by(SemanticMappingRuleRecord.created_at.asc())
-    )).all())
-
-
-async def _fetch_provider_products(provider: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Fetch a bounded, read-only sample using the app's existing configured connectors."""
-    settings = get_settings()
-    if provider == "shopify":
-        if not settings.shopify_is_configured:
-            raise HTTPException(
-                status_code=409,
-                detail="Shopify discovery is unavailable: the application Shopify connector is not configured.",
-            )
-        try:
-            result = await shopify_connector.get_products(first=25)
-        except ShopifyAPIError as exc:
-            raise HTTPException(status_code=502, detail=f"Shopify schema discovery failed: {exc}") from None
-        return list(result.get("items") or []), {
-            "api": "Shopify Admin GraphQL",
-            "connector_scope": "application_configured_credentials",
-            "read_only": True,
-            "writes_performed": 0,
-            "has_more_records": bool(result.get("has_next_page")),
-        }
-
-    if provider == "sap_s4hana":
-        if not settings.sap_is_configured:
-            raise HTTPException(
-                status_code=409,
-                detail="SAP discovery is unavailable: the application SAP sandbox connector is not configured.",
-            )
-        try:
-            result = await sap_connector.get_collection(
-                "products",
-                top=25,
-                expand="to_Description,to_Plant,to_ProductUnitsOfMeasure",
-            )
-        except SAPAPIError as exc:
-            raise HTTPException(status_code=502, detail=f"SAP schema discovery failed: {exc}") from None
-        return list(result.get("items") or []), {
-            "api": "SAP S/4HANA Cloud OData V2 A_Product",
-            "connector_scope": "application_configured_credentials",
-            "environment": "public_sandbox",
-            "read_only": True,
-            "writes_performed": 0,
-            "has_more_records": bool((result.get("pagination") or {}).get("next_page_available")),
-        }
-
-    raise HTTPException(
-        status_code=422,
-        detail="Schema discovery currently supports the implemented Shopify and SAP S/4HANA connectors only.",
-    )
-
-
 @router.get("/concepts")
 async def list_semantic_concepts(
     workspace_id: UUID,
@@ -266,58 +172,6 @@ async def list_semantic_concepts(
         ).order_by(SemanticConceptRecord.concept_id.asc())
     )).all()
     return {"items": [_concept_payload(item) for item in concepts], "count": len(concepts)}
-
-
-@router.post("/discover/{provider}", status_code=201)
-async def discover_provider_schema(
-    workspace_id: UUID,
-    provider: str,
-    identity: AuthenticatedIdentity = Depends(get_current_identity),
-    session: AsyncSession = Depends(get_db_session),
-) -> dict[str, Any]:
-    member = await _workspace_member(workspace_id, identity, session)
-    provider = provider.strip().lower()
-    records, source_metadata = await _fetch_provider_products(provider)
-    if not records:
-        raise HTTPException(status_code=502, detail="The connector returned no product records to inspect.")
-
-    observed = discover_schema(records)
-    await _ensure_concepts(session)
-    rules = await _ensure_provider_rules(workspace_id, provider, identity.subject, session)
-    snapshot = SemanticSchemaSnapshot(
-        workspace_id=workspace_id,
-        integration_connection_id=None,
-        provider=provider,
-        entity_type="product",
-        schema_version=observed["schema_version"],
-        schema_hash=observed["schema_hash"],
-        field_count=observed["field_count"],
-        sample_count=observed["sample_count"],
-        schema_json={
-            "schema_format": observed["schema_format"],
-            "fields": observed["fields"],
-            "notice": observed["notice"],
-        },
-        source_metadata_json=source_metadata,
-        discovered_by=identity.subject,
-    )
-    session.add(snapshot)
-    try:
-        await session.commit()
-        await session.refresh(snapshot)
-    except IntegrityError:
-        await session.rollback()
-        raise HTTPException(status_code=409, detail="Unable to persist the discovered schema snapshot.") from None
-
-    return {
-        "snapshot": _schema_payload(snapshot),
-        "seeded_default_rules": len(rules),
-        "notice": (
-            "Schema was inspected from live connector sample records. Field values were not stored. "
-            "The connector currently uses application-level credentials, not the selected workspace's "
-            "IntegrationConnection credentials."
-        ),
-    }
 
 
 @router.get("/schemas")
@@ -344,6 +198,7 @@ async def list_schema_snapshots(
 async def list_mapping_rules(
     workspace_id: UUID,
     provider: str | None = Query(default=None, max_length=60),
+    entity_type: str | None = Query(default=None, max_length=40),
     identity: AuthenticatedIdentity = Depends(get_current_identity),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
@@ -353,6 +208,8 @@ async def list_mapping_rules(
     )
     if provider:
         statement = statement.where(SemanticMappingRuleRecord.provider == provider.strip().lower())
+    if entity_type:
+        statement = statement.where(SemanticMappingRuleRecord.entity_type == entity_type.strip().lower())
     rows = (await session.scalars(statement.order_by(
         SemanticMappingRuleRecord.provider.asc(),
         SemanticMappingRuleRecord.source_path.asc(),
@@ -373,10 +230,14 @@ async def create_mapping_rule(
     _require_mapping_admin(member)
     normalized_provider = provider.strip().lower()
     try:
+        entity = DEFAULT_ENTITY_REGISTRY.get(body.entity_type)
+        if body.concept_id not in {field.concept_id for field in entity.fields}:
+            raise ValueError("concept_id must belong to the selected canonical entity type")
         DEFAULT_CONCEPT_REGISTRY.get(body.concept_id)
         validated = MappingRule(
             rule_id="custom-pending",
             provider=normalized_provider,
+            entity_type=body.entity_type,
             source_path=body.source_path,
             concept_id=body.concept_id,
             transforms=body.transforms,
@@ -392,14 +253,14 @@ async def create_mapping_rule(
     ).where(
         SemanticMappingRuleRecord.workspace_id == workspace_id,
         SemanticMappingRuleRecord.provider == normalized_provider,
-        SemanticMappingRuleRecord.entity_type == "product",
+        SemanticMappingRuleRecord.entity_type == body.entity_type,
         SemanticMappingRuleRecord.source_path == validated.source_path,
     ))).all()
     next_version = max(current_versions, default=0) + 1
     record = SemanticMappingRuleRecord(
         workspace_id=workspace_id,
         provider=normalized_provider,
-        entity_type="product",
+        entity_type=body.entity_type,
         source_path=validated.source_path,
         concept_id=validated.concept_id,
         transforms_json=list(validated.transforms),
@@ -478,69 +339,3 @@ async def list_mapping_approval_history(
         "actor_id": item.actor_id,
         "created_at": item.created_at,
     } for item in rows], "count": len(rows)}
-
-
-@router.post("/preview/{provider}")
-async def preview_provider_mapping(
-    workspace_id: UUID,
-    provider: str,
-    limit: int = Query(default=10, ge=1, le=25),
-    identity: AuthenticatedIdentity = Depends(get_current_identity),
-    session: AsyncSession = Depends(get_db_session),
-) -> dict[str, Any]:
-    await _workspace_member(workspace_id, identity, session)
-    normalized_provider = provider.strip().lower()
-    records, source_metadata = await _fetch_provider_products(normalized_provider)
-    if not records:
-        raise HTTPException(status_code=502, detail="The connector returned no product records to map.")
-
-    persisted = await _ensure_provider_rules(
-        workspace_id, normalized_provider, identity.subject, session
-    )
-    await session.commit()
-    active_rules = [
-        MappingRule(
-            rule_id=str(item.id),
-            provider=item.provider,
-            entity_type="product",
-            source_path=item.source_path,
-            concept_id=item.concept_id,
-            transforms=tuple(item.transforms_json or []),
-            value_map=item.value_map_json,
-            approved=item.approved,
-            rejected=item.approval_status == "rejected",
-            version=str(item.version),
-            description=item.description,
-        )
-        for item in persisted
-    ]
-    engine = SemanticMappingEngine()
-    mapped_items = []
-    counts = {"ready": 0, "needs_review": 0, "invalid": 0}
-    for source in records[:limit]:
-        source_id = (
-            source.get("external_id") or source.get("Product")
-            or source.get("Material") or source.get("id")
-        )
-        result = engine.map_record(
-            provider=normalized_provider,
-            source_record=source,
-            source_record_id=str(source_id) if source_id is not None else None,
-            rules=active_rules,
-        )
-        counts[result.status] += 1
-        mapped_items.append(result.model_dump(mode="json"))
-
-    return {
-        "provider": normalized_provider,
-        "entity_type": "product",
-        "summary": {"records_reviewed": len(mapped_items), **counts},
-        "items": mapped_items,
-        "source_metadata": source_metadata,
-        "read_only": True,
-        "writes_performed": 0,
-        "notice": (
-            "This is a read-only mapping preview. Only approved deterministic rules are applied. "
-            "Pending rules are reported for approval; no source or destination records are changed."
-        ),
-    }

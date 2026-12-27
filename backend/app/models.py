@@ -51,37 +51,74 @@ class ExternalRecordMapping(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
-class ShopifyWebhookEvent(Base):
-    __tablename__ = "shopify_webhook_events"
-
-    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    webhook_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
-    topic: Mapped[str] = mapped_column(String(80), index=True)
-    shop_domain: Mapped[str] = mapped_column(String(255))
-    payload: Mapped[dict] = mapped_column(JSON)
-    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
-    attempts: Mapped[int] = mapped_column(Integer, default=0)
-    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
-    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-
 class IntegrationEvent(Base):
     __tablename__ = "integration_events"
-    __table_args__ = (UniqueConstraint("event_key", name="uq_integration_event_key"), Index("ix_integration_event_status_received", "status", "received_at"))
+    __table_args__ = (
+        UniqueConstraint("event_key", name="uq_integration_event_key"),
+        UniqueConstraint("idempotency_key", name="uq_integration_event_idempotency_key"),
+        Index("ix_integration_event_status_received", "status", "received_at"),
+        Index("ix_integration_event_workspace_connection", "workspace_id", "connection_id", "received_at"),
+    )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     event_key: Mapped[str] = mapped_column(String(255))
     event_type: Mapped[str] = mapped_column(String(80), index=True)
-    source: Mapped[str] = mapped_column(String(40), default="internal")
+    source: Mapped[str] = mapped_column(String(60), default="internal")
     entity_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(30), default="queued", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    external_record_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_version: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IntegrationEventOutbox(Base):
+    """Transactional message outbox; committed with its IntegrationEvent row."""
+
+    __tablename__ = "integration_event_outbox"
+    __table_args__ = (
+        UniqueConstraint("delivery_key", name="uq_event_outbox_delivery_key"),
+        Index("ix_event_outbox_status_next_attempt", "status", "next_attempt_at"),
+        Index("ix_event_outbox_event_key", "event_key"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    delivery_key: Mapped[str] = mapped_column(String(64), default=lambda: str(uuid4()))
+    event_key: Mapped[str] = mapped_column(String(255))
+    event_kind: Mapped[str] = mapped_column(String(30))
+    payload: Mapped[dict] = mapped_column(JSON)
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    connection_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    entity_type: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SyncRun(Base):
@@ -586,6 +623,8 @@ class WorkspaceSyncExecutionAuthorization(Base):
     source_snapshot_hash: Mapped[str] = mapped_column(String(64))
     target_snapshot_hash: Mapped[str] = mapped_column(String(64))
     target_provider_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    target_schema_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    write_capability_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     mapping_profile_hash: Mapped[str] = mapped_column(String(64))
     approval_policy_version: Mapped[str] = mapped_column(String(40), default="two-person-approval-v1")
     status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
@@ -678,4 +717,103 @@ class WorkspaceSyncExecutionAttempt(Base):
     reason_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     result_json: Mapped[dict] = mapped_column("result", JSON, default=dict)
     requested_by: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class WorkspaceEventSyncRoute(Base):
+    """Explicit workspace route from a source connection to a preview-only target."""
+
+    __tablename__ = "workspace_event_sync_routes"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "source_connection_id", "target_connection_id", "entity_type",
+            name="uq_workspace_event_sync_route",
+        ),
+        Index("ix_event_sync_route_source_enabled", "workspace_id", "source_connection_id", "entity_type", "enabled"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    source_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+    )
+    target_connection_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_connections.id", ondelete="CASCADE"), index=True
+    )
+    entity_type: Mapped[str] = mapped_column(String(40), default="product")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="preview_only")
+    created_by: Mapped[str] = mapped_column(String(255))
+    updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class WorkspaceEventSyncTrigger(Base):
+    """Idempotent durable preview trigger created from a normalized source event."""
+
+    __tablename__ = "workspace_event_sync_triggers"
+    __table_args__ = (
+        UniqueConstraint(
+            "integration_event_id", "route_id",
+            name="uq_workspace_event_sync_trigger_event_route",
+        ),
+        Index("ix_event_sync_trigger_workspace_status", "workspace_id", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    integration_event_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("integration_events.id", ondelete="CASCADE"), index=True
+    )
+    route_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_event_sync_routes.id", ondelete="CASCADE"), index=True
+    )
+    sync_run_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspace_sync_runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(30), default="queued_for_preview", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class UniversalDestinationPayloadPreview(Base):
+    """Persistent workspace-scoped preview history; never an executable write request."""
+
+    __tablename__ = "universal_destination_payload_previews"
+    __table_args__ = (
+        Index("ix_universal_preview_workspace_created", "workspace_id", "created_at"),
+        Index(
+            "ix_universal_preview_workspace_provider_entity",
+            "workspace_id", "provider", "entity_type", "created_at",
+        ),
+        Index("ix_universal_preview_hash", "preview_hash"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    workspace_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), index=True)
+    canonical_schema_version: Mapped[str] = mapped_column(String(40))
+    target_contract_id: Mapped[str] = mapped_column(String(120))
+    target_contract_version: Mapped[str] = mapped_column(String(40))
+    target_schema_hash: Mapped[str] = mapped_column(String(64), index=True)
+    preview_hash: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    rule_count: Mapped[int] = mapped_column(Integer, default=0)
+    applied_rule_count: Mapped[int] = mapped_column(Integer, default=0)
+    preview_json: Mapped[dict] = mapped_column("preview", JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

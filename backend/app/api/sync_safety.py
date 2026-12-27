@@ -12,8 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.sap_s4hana import SAPAPIError
-from app.connectors.shopify import ShopifyAPIError
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -92,12 +90,15 @@ def _rows(response: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in data["items"] if isinstance(item, dict)]
 
 
+def _product_collection(provider: str) -> str:
+    """Return the provider-native read collection for canonical Product v1."""
+    return "product" if provider == "woocommerce" else "products"
+
+
 def _sample_complete(provider: str, response: dict[str, Any]) -> bool:
     data = response.get("data") or {}
-    if provider == "shopify":
-        return not bool(data.get("has_next_page"))
-    if provider == "sap_s4hana":
-        return not bool((data.get("pagination") or {}).get("next_page_available"))
+    if "has_more" in data:
+        return not bool(data.get("has_more"))
     return False
 
 
@@ -205,10 +206,12 @@ async def create_sync_safety_check(
         source_connector = build_workspace_connector(source_connection, source_credentials)
         target_connector = build_workspace_connector(target_connection, target_credentials)
         source_response = await fetch_workspace_data(
-            source_connection.provider, source_connector, "products", limit=body.limit,
+            source_connection.provider, source_connector,
+            _product_collection(source_connection.provider), limit=body.limit,
         )
         target_response = await fetch_workspace_data(
-            target_connection.provider, target_connector, "products", limit=body.limit,
+            target_connection.provider, target_connector,
+            _product_collection(target_connection.provider), limit=body.limit,
         )
         source_records = _rows(source_response)
         target_records = _rows(target_response)
@@ -228,7 +231,7 @@ async def create_sync_safety_check(
         )
         source_mapped = map_product_records(source_connection.provider, source_records, source_rules)
         target_mapped = map_product_records(target_connection.provider, target_records, target_rules)
-    except (WorkspaceConnectorError, ShopifyAPIError, SAPAPIError, SecretStoreError) as exc:
+    except (WorkspaceConnectorError, SecretStoreError) as exc:
         raise HTTPException(
             status_code=502,
             detail=f"Safety check could not refresh provider data ({type(exc).__name__}).",
@@ -309,12 +312,14 @@ async def create_sync_safety_check(
             if source_entry and source_entry[1].canonical is not None else stable_hash({"missing": "source"})
         )
         current_target_version = None
-        if target_connection.provider == "shopify" and target_entry is not None:
-            raw_version = target_entry[0].get("updated_at")
+        requires_provider_version = target_connection.provider == "woocommerce"
+        if target_entry is not None and target_connection.provider == "woocommerce":
+            raw_version = target_entry[0].get("date_modified_gmt") or target_entry[0].get("date_modified")
             current_target_version = raw_version.strip() if isinstance(raw_version, str) else None
+        if requires_provider_version:
             saved_target_version = saved.get("target_provider_version")
             if not saved_target_version or not current_target_version:
-                conflict_codes.append("SHOPIFY_TARGET_VERSION_UNAVAILABLE")
+                conflict_codes.append("TARGET_PROVIDER_VERSION_UNAVAILABLE")
             elif saved_target_version != current_target_version:
                 conflict_codes.append("TARGET_PROVIDER_VERSION_CHANGED")
         current_target_hash = (

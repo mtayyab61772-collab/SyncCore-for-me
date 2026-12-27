@@ -1,7 +1,5 @@
-import base64
-
-import httpx
 import pytest
+import httpx
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -54,6 +52,8 @@ async def test_encrypted_file_store_round_trip_and_authentication(tmp_path):
 
 
 def test_encryption_key_requires_base64_encoded_32_bytes():
+    import base64
+
     valid = base64.b64encode(bytes(range(32))).decode("ascii")
     assert decode_encryption_key(valid) == bytes(range(32))
     with pytest.raises(ValueError):
@@ -75,27 +75,42 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
         session.add_all([workspace_a, workspace_b])
         await session.flush()
         connection_a = IntegrationConnection(
-            workspace_id=workspace_a.id, provider="shopify",
-            external_account_id="shared-shop-id", display_name="Alpha Shopify",
-            status="pending", sync_enabled=False,
+            workspace_id=workspace_a.id,
+            provider="generic_rest",
+            external_account_id="shared-shop-id",
+            display_name="Alpha REST API",
+            status="pending",
+            sync_enabled=False,
         )
         connection_b = IntegrationConnection(
-            workspace_id=workspace_b.id, provider="shopify",
-            external_account_id="shared-shop-id", display_name="Beta Shopify",
-            status="pending", sync_enabled=False,
+            workspace_id=workspace_b.id,
+            provider="generic_rest",
+            external_account_id="shared-shop-id",
+            display_name="Beta REST API",
+            status="pending",
+            sync_enabled=False,
         )
         session.add_all([
-            connection_a, connection_b,
-            WorkspaceMember(workspace_id=workspace_a.id, identity_provider="test-issuer",
-                external_user_id="owner-a", role="owner", status="active"),
-            WorkspaceMember(workspace_id=workspace_a.id, identity_provider="test-issuer",
-                external_user_id="member-a", role="member", status="active"),
-            WorkspaceMember(workspace_id=workspace_b.id, identity_provider="test-issuer",
-                external_user_id="owner-b", role="owner", status="active"),
+            connection_a,
+            connection_b,
+            WorkspaceMember(
+                workspace_id=workspace_a.id, identity_provider="test-issuer",
+                external_user_id="owner-a", role="owner", status="active",
+            ),
+            WorkspaceMember(
+                workspace_id=workspace_a.id, identity_provider="test-issuer",
+                external_user_id="member-a", role="member", status="active",
+            ),
+            WorkspaceMember(
+                workspace_id=workspace_b.id, identity_provider="test-issuer",
+                external_user_id="owner-b", role="owner", status="active",
+            ),
         ])
         await session.commit()
-        workspace_a_id, workspace_b_id = workspace_a.id, workspace_b.id
-        connection_a_id, connection_b_id = connection_a.id, connection_b.id
+        workspace_a_id = workspace_a.id
+        workspace_b_id = workspace_b.id
+        connection_a_id = connection_a.id
+        connection_b_id = connection_b.id
 
     identity_state = {"identity": AuthenticatedIdentity(subject="owner-a", issuer="test-issuer")}
     secret_store = InMemorySecretStore()
@@ -115,15 +130,22 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
     monkeypatch.setattr(workspace_api, "get_secret_store", lambda: secret_store)
 
     try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            url_a = f"/api/v1/workspaces/{workspace_a_id}/connections/{connection_a_id}/credentials"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            url_a = (
+                f"/api/v1/workspaces/{workspace_a_id}/connections/"
+                f"{connection_a_id}/credentials"
+            )
             first_values = {
                 "access_token": "alpha-private-access-token",
                 "refresh_token": "alpha-private-refresh-token",
             }
 
             invalid = await client.put(
-                url_a, json={"credentials": {"bad field": "validation-secret-must-not-leak"}}
+                url_a,
+                json={"credentials": {"bad field": "validation-secret-must-not-leak"}},
             )
             assert invalid.status_code == 422
             assert "validation-secret-must-not-leak" not in invalid.text
@@ -142,22 +164,34 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
                 assert first_ref
                 assert stored_connection.status == "credentials_stored_unverified"
                 assert stored_connection.sync_enabled is False
+                # The database only contains an opaque reference, never token values.
                 assert "alpha-private-access-token" not in str(stored_connection.configuration_json)
+
             assert await secret_store.get(first_ref) == first_values
 
+            # Ordinary workspace members cannot write or rotate connector credentials.
             identity_state["identity"] = AuthenticatedIdentity(subject="member-a", issuer="test-issuer")
             denied = await client.put(url_a, json={"credentials": {"access_token": "no-access"}})
             assert denied.status_code == 403
 
+            # A workspace-A request cannot address a workspace-B connection.
             identity_state["identity"] = AuthenticatedIdentity(subject="owner-a", issuer="test-issuer")
-            cross_workspace_url = f"/api/v1/workspaces/{workspace_a_id}/connections/{connection_b_id}/credentials"
+            cross_workspace_url = (
+                f"/api/v1/workspaces/{workspace_a_id}/connections/"
+                f"{connection_b_id}/credentials"
+            )
             cross_workspace = await client.put(
-                cross_workspace_url, json={"credentials": {"access_token": "cross-tenant-attempt"}}
+                cross_workspace_url,
+                json={"credentials": {"access_token": "cross-tenant-attempt"}},
             )
             assert cross_workspace.status_code == 404
 
+            # Workspace B can store its own distinct credential set for the same provider account ID.
             identity_state["identity"] = AuthenticatedIdentity(subject="owner-b", issuer="test-issuer")
-            url_b = f"/api/v1/workspaces/{workspace_b_id}/connections/{connection_b_id}/credentials"
+            url_b = (
+                f"/api/v1/workspaces/{workspace_b_id}/connections/"
+                f"{connection_b_id}/credentials"
+            )
             beta_values = {"access_token": "beta-private-access-token"}
             stored_b = await client.put(url_b, json={"credentials": beta_values})
             assert stored_b.status_code == 200
@@ -167,22 +201,29 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
             assert await secret_store.get(beta_ref) == beta_values
             assert await secret_store.get(first_ref) == first_values
 
+            # The credential resolver requires both authenticated workspace membership
+            # and a connection ID belonging to that same workspace.
             async with session_factory() as session:
                 with pytest.raises(HTTPException) as cross_resolve:
                     await resolve_connection_credentials(
-                        workspace_id=workspace_a_id, connection_id=connection_b_id,
+                        workspace_id=workspace_a_id,
+                        connection_id=connection_b_id,
                         identity=AuthenticatedIdentity(subject="owner-a", issuer="test-issuer"),
-                        session=session, secret_store=secret_store,
+                        session=session,
+                        secret_store=secret_store,
                     )
-                assert cross_resolve.value.status_code == 404
+                assert getattr(cross_resolve.value, "status_code", None) == 404
 
                 resolved_a = await resolve_connection_credentials(
-                    workspace_id=workspace_a_id, connection_id=connection_a_id,
+                    workspace_id=workspace_a_id,
+                    connection_id=connection_a_id,
                     identity=AuthenticatedIdentity(subject="owner-a", issuer="test-issuer"),
-                    session=session, secret_store=secret_store,
+                    session=session,
+                    secret_store=secret_store,
                 )
                 assert resolved_a == first_values
 
+            # Rotating credentials changes the reference and makes the previous one unavailable.
             identity_state["identity"] = AuthenticatedIdentity(subject="owner-a", issuer="test-issuer")
             replacement_values = {"access_token": "alpha-rotated-access-token"}
             rotated = await client.put(url_a, json={"credentials": replacement_values})
@@ -213,6 +254,7 @@ async def test_workspace_credential_lifecycle_isolated_and_admin_only(monkeypatc
                 assert all("private" not in item.action for item in audit)
             with pytest.raises(SecretNotFound):
                 await secret_store.get(second_ref)
+
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()

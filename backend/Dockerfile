@@ -1,5 +1,3 @@
-[Reading 9 lines from start (total: 9 lines, 0 remaining)]
-
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app

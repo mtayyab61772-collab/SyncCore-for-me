@@ -91,5 +91,3 @@ For safety, the current SAP adapter remains pinned to the already-approved publi
 - [x] Connector registry updated to describe workspace readiness for Shopify and SAP
 - [x] Full backend suite passed after implementation (91 passed, 1 skipped).
 - [ ] Live provider verification remains pending; no customer credentials were available or used.
-
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]

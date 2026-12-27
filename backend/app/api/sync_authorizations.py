@@ -1,9 +1,11 @@
-"""Two-person, hash-bound approval gate for future sync execution.
+"""Two-person, schema-bound approval prerequisite for controlled sync execution.
 
-This module does not execute jobs or call provider write endpoints. Approval is
-an auditable prerequisite only; provider write authorization remains disabled.
+This module does not execute jobs or call provider write endpoints. Approval
+binds the exact operation and target schema; dispatch remains separately gated
+by the controlled execution endpoint and the provider kill switch.
 """
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +26,7 @@ from app.models import (
     WorkspaceSyncPayloadPreview,
     WorkspaceSyncRun,
 )
+from app.services.provider_entity_capabilities import destination_write_capability
 
 router = APIRouter(
     prefix="/api/v1/workspaces/{workspace_id}/sync",
@@ -61,6 +64,10 @@ def _as_utc(value: datetime | None) -> datetime | None:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+def _is_sha256(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
 async def _member(
@@ -103,6 +110,8 @@ def _authorization_view(row: WorkspaceSyncExecutionAuthorization) -> dict[str, A
         "source_snapshot_hash": row.source_snapshot_hash,
         "target_snapshot_hash": row.target_snapshot_hash,
         "target_provider_version": row.target_provider_version,
+        "target_schema_hash": row.target_schema_hash,
+        "write_capability_hash": row.write_capability_hash,
         "mapping_profile_hash": row.mapping_profile_hash,
         "approval_policy_version": row.approval_policy_version,
         "status": effective_status,
@@ -184,6 +193,7 @@ async def _validate_approval_basis(
     last_seen = _as_utc(operation.last_seen_at)
     if last_seen is None or _now() - last_seen > SAFETY_FRESHNESS:
         raise HTTPException(status_code=409, detail="The safety check is stale. Run a new safety check before requesting or granting approval.")
+    target_schema_hash = (operation.metadata_json or {}).get("target_schema_hash")
     required_hashes = (
         operation.idempotency_key,
         operation.logical_operation_key,
@@ -191,11 +201,10 @@ async def _validate_approval_basis(
         operation.source_snapshot_hash,
         operation.target_snapshot_hash,
         operation.mapping_profile_hash,
+        target_schema_hash,
     )
     if any(not value for value in required_hashes):
         raise HTTPException(status_code=409, detail="The operation is missing one or more required approval fingerprints.")
-    if operation.target_provider == "shopify" and not operation.target_provider_version:
-        raise HTTPException(status_code=409, detail="The Shopify target version is missing. Create a fresh payload preview and safety check.")
 
     connections = (await session.scalars(select(IntegrationConnection).where(
         IntegrationConnection.workspace_id == workspace_id,
@@ -217,6 +226,13 @@ async def _validate_approval_basis(
         or preview.status != "ready_for_review"
     ):
         raise HTTPException(status_code=409, detail="The operation does not reference a ready destination payload preview.")
+
+    preview_schema_hash = (preview.preview_json or {}).get("target_schema_hash")
+    if not _is_sha256(target_schema_hash) or preview_schema_hash != target_schema_hash:
+        raise HTTPException(
+            status_code=409,
+            detail="A valid target schema fingerprint matching the safety preview is required before approval.",
+        )
 
     preview_items = (preview.preview_json or {}).get("items") or []
     candidate = next((
@@ -245,6 +261,10 @@ def _same_snapshot(row: WorkspaceSyncExecutionAuthorization, operation: Workspac
         and row.source_snapshot_hash == operation.source_snapshot_hash
         and row.target_snapshot_hash == operation.target_snapshot_hash
         and row.target_provider_version == operation.target_provider_version
+        and row.target_schema_hash == (operation.metadata_json or {}).get("target_schema_hash")
+        and row.write_capability_hash == destination_write_capability(
+            operation.target_provider, operation.entity_type
+        ).policy_hash
         and row.mapping_profile_hash == operation.mapping_profile_hash
     )
 
@@ -294,8 +314,12 @@ async def request_execution_authorization(
         source_snapshot_hash=operation.source_snapshot_hash,
         target_snapshot_hash=operation.target_snapshot_hash,
         target_provider_version=operation.target_provider_version,
+        target_schema_hash=(operation.metadata_json or {}).get("target_schema_hash"),
+        write_capability_hash=destination_write_capability(
+            operation.target_provider, operation.entity_type
+        ).policy_hash,
         mapping_profile_hash=operation.mapping_profile_hash,
-        approval_policy_version="two-person-approval-v2-provider-version",
+        approval_policy_version="two-person-approval-v4-write-capability",
         status="pending",
         requested_by=identity.subject,
         request_reason=body.reason.strip(),
@@ -313,6 +337,8 @@ async def request_execution_authorization(
             "operation_id": str(operation.id),
             "idempotency_key": operation.idempotency_key,
             "target_connection_id": str(run.target_connection_id),
+            "target_schema_hash": authorization.target_schema_hash,
+            "write_capability_hash": authorization.write_capability_hash,
             "provider_writes_authorized": False,
         },
     ))
@@ -424,6 +450,8 @@ async def decide_execution_authorization(
             "operation_id": str(operation.id),
             "idempotency_key": operation.idempotency_key,
             "approval_ttl_seconds": int(APPROVAL_TTL.total_seconds()) if body.approved else 0,
+            "target_schema_hash": authorization.target_schema_hash,
+            "write_capability_hash": authorization.write_capability_hash,
             "provider_writes_authorized": False,
         },
     ))

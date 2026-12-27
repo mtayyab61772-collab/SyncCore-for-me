@@ -15,10 +15,7 @@ CANONICAL_PATHS = {
     "product.name",
     "product.description",
     "product.sku",
-    "identifiers.sap_material_number",
-    "identifiers.sap_product_id",
     "identifiers.netsuite_item_id",
-    "identifiers.shopify_product_id",
     "inventory.on_hand.value",
     "inventory.on_hand.unit",
     "inventory.on_hand.location_id",
@@ -31,33 +28,22 @@ CANONICAL_PATHS = {
 }
 
 DESTINATION_CONTRACTS: dict[str, dict[str, Any]] = {
-    "shopify": {
-        "contract_id": "synccore.shopify.product-preview.v1",
+    "woocommerce": {
+        "contract_id": "synccore.woocommerce.product-staging.v1",
         "version": "1.0.0",
         "fields": {
-            "title": {"type": "string", "required": True},
-            "vendor": {"type": "string", "required": False},
-            "descriptionHtml": {"type": "string", "required": False},
-            "variants.0.sku": {"type": "string", "required": False},
-            "variants.0.price": {"type": "decimal", "required": False},
+            "name": {"type": "string", "required": True},
+            "description": {"type": "string", "required": False},
+            "sku": {"type": "string", "required": True},
+            "regular_price": {"type": "decimal", "required": False},
+            "sale_price": {"type": "decimal", "required": False},
         },
-        "required_fields": ["title"],
-    },
-    "sap_s4hana": {
-        "contract_id": "synccore.sap-s4hana.product-preview.v1",
-        "version": "1.0.0",
-        "fields": {
-            "Product": {"type": "string", "required": True},
-            "ProductType": {"type": "string", "required": True},
-            "ProductGroup": {"type": "string", "required": False},
-            "BaseUnit": {"type": "string", "required": True},
-            "ProductDescription": {"type": "string", "required": False},
-        },
-        "required_fields": ["Product", "ProductType", "BaseUnit"],
+        "required_fields": ["name", "sku"],
         "contract_notice": (
-            "SAP field names are a staging contract only. The shared public SAP sandbox "
-            "is read-only; this preview is not a verified writable OData request schema."
+            "WooCommerce-compatible staging fields only. This is not an authenticated or "
+            "verified WooCommerce API request, and the WooCommerce write adapter remains disabled."
         ),
+        "execution_enabled": False,
     },
 }
 

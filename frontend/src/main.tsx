@@ -1,5 +1,3 @@
-[Reading 10 lines from start (total: 10 lines, 0 remaining)]
-
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

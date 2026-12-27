@@ -23,15 +23,8 @@ DEFAULT_CONCEPTS: tuple[SemanticConcept, ...] = (
                     "Human-readable product description.", "string"),
     SemanticConcept("product.sku", "product.sku", "Stock keeping unit",
                     "Business SKU assigned to a stocked or sellable item.", "string"),
-    SemanticConcept("product.identifier.sap_material_number",
-                    "identifiers.sap_material_number", "SAP material number",
-                    "SAP material identifier; separate from other systems' IDs.", "string"),
-    SemanticConcept("product.identifier.sap_product_id", "identifiers.sap_product_id",
-                    "SAP product ID", "Product identifier returned by an SAP API; not assumed to be a SKU.", "string"),
     SemanticConcept("product.identifier.netsuite_item_id", "identifiers.netsuite_item_id",
                     "NetSuite item ID", "NetSuite item record identifier; not assumed to be a SKU.", "string"),
-    SemanticConcept("product.identifier.shopify_product_id", "identifiers.shopify_product_id",
-                    "Shopify product ID", "Shopify platform-generated product identifier; not a SKU.", "string"),
     SemanticConcept("inventory.on_hand.value", "inventory.on_hand.value", "On-hand quantity",
                     "Physical quantity on hand at a specified location and stock context.", "decimal"),
     SemanticConcept("inventory.on_hand.unit", "inventory.on_hand.unit", "Inventory unit",
@@ -51,6 +44,27 @@ DEFAULT_CONCEPTS: tuple[SemanticConcept, ...] = (
     SemanticConcept("pricing.cost.currency", "pricing.cost.currency", "Cost price currency",
                     "ISO 4217 currency code for the cost price.", "string"),
 )
+
+# Product v1 keeps its established vocabulary above. The universal registry
+# adds independent, versioned concepts for other business entity families.
+from app.semantic_mapping.entity_catalog import DEFAULT_ENTITY_REGISTRY
+
+_UNIVERSAL_CONCEPTS = tuple(
+    SemanticConcept(
+        concept_id=field.concept_id,
+        target_path=field.target_path,
+        label=field.name.replace("_", " ").title(),
+        description=field.description or f"{entity.label} {field.name.replace('_', ' ')}.",
+        data_type=field.data_type,
+        schema_version=entity.schema_version,
+        required=field.required,
+    )
+    for entity in DEFAULT_ENTITY_REGISTRY.list()
+    if entity.entity_type != "product"
+    for field in entity.fields
+)
+
+DEFAULT_CONCEPTS = DEFAULT_CONCEPTS + _UNIVERSAL_CONCEPTS
 
 
 class SemanticConceptRegistry:

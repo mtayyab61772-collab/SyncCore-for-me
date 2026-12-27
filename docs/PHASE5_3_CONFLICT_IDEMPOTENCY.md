@@ -1,4 +1,3 @@
-
 # Phase 5.3 — Conflict Detection & Idempotency Engine
 
 **Status:** Implemented in the local project; test and GitHub publication verification pending.

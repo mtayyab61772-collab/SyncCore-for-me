@@ -12,6 +12,7 @@ from typing import Any
 
 def stable_attempt_key(*, workspace_id: str, operation_id: str, authorization_id: str,
                        idempotency_key: str, mode: str, adapter_enabled: bool = False,
+                       write_capability_hash: str | None = None,
                        retry_generation: str | None = None) -> str:
     """Bind a single dispatch to the content snapshot, not the approval's lifetime.
 
@@ -26,6 +27,7 @@ def stable_attempt_key(*, workspace_id: str, operation_id: str, authorization_id
         "idempotency_key": idempotency_key,
         "mode": mode,
         "adapter_enabled": bool(adapter_enabled),
+        "write_capability_hash": write_capability_hash,
         "retry_generation": retry_generation,
         "policy": "controlled-execution-v2-snapshot-bound",
     }

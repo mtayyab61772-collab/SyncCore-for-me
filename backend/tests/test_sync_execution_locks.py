@@ -3,11 +3,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models import Base, Workspace, IntegrationConnection, WorkspaceSyncExecutionTargetLock
-from app.services.target_execution_lock import acquire_shopify_target_lock
+from app.services.target_execution_lock import acquire_target_execution_lock
 
 
 @pytest.mark.asyncio
-async def test_target_lock_reuses_row_for_same_product_and_separates_other_products():
+async def test_target_lock_reuses_row_for_same_record_and_separates_other_records():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -19,17 +19,17 @@ async def test_target_lock_reuses_row_for_same_product_and_separates_other_produ
             await session.flush()
             target = IntegrationConnection(
                 workspace_id=workspace.id,
-                provider="shopify",
-                external_account_id="lock.myshopify.com",
+                provider="woocommerce",
+                external_account_id="store.example.com",
                 status="connected",
             )
             session.add(target)
             await session.flush()
-            first = await acquire_shopify_target_lock(
+            first = await acquire_target_execution_lock(
                 session,
                 workspace_id=workspace.id,
                 target_connection_id=target.id,
-                target_record_id="gid://shopify/Product/1",
+                target_record_id="product-1",
             )
             await session.commit()
 
@@ -38,17 +38,17 @@ async def test_target_lock_reuses_row_for_same_product_and_separates_other_produ
             target = await session.scalar(select(IntegrationConnection).where(
                 IntegrationConnection.workspace_id == workspace.id
             ))
-            reused = await acquire_shopify_target_lock(
+            reused = await acquire_target_execution_lock(
                 session,
                 workspace_id=workspace.id,
                 target_connection_id=target.id,
-                target_record_id="gid://shopify/Product/1",
+                target_record_id="product-1",
             )
-            separate = await acquire_shopify_target_lock(
+            separate = await acquire_target_execution_lock(
                 session,
                 workspace_id=workspace.id,
                 target_connection_id=target.id,
-                target_record_id="gid://shopify/Product/2",
+                target_record_id="product-2",
             )
             assert reused.id == first.id
             assert separate.id != first.id
@@ -73,9 +73,9 @@ async def test_target_lock_fails_closed_on_unsupported_database_dialect(monkeypa
     from app.services.target_execution_lock import TargetExecutionLockError
 
     with pytest.raises(TargetExecutionLockError, match="no verified atomic upsert"):
-        await acquire_shopify_target_lock(
+        await acquire_target_execution_lock(
             Session(),
             workspace_id=__import__("uuid").uuid4(),
             target_connection_id=__import__("uuid").uuid4(),
-            target_record_id="gid://shopify/Product/99",
+            target_record_id="product-99",
         )

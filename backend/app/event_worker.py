@@ -1,7 +1,6 @@
-[Reading 151 lines from start (total: 151 lines, 0 remaining)]
-
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 
 import aio_pika
@@ -11,13 +10,20 @@ from app.config import get_settings
 from app.database import init_db, session_factory, close_db
 from app.models import IntegrationEvent
 from app.services.event_bus import declare_topology
+from app.services.event_outbox import outbox_relay_loop
+from app.services.event_sync_routing import enqueue_workspace_event_sync_triggers
+
+logger = logging.getLogger(__name__)
+TERMINAL_EVENT_STATUSES = {"pipeline_processed"}
 
 
 async def mark_event(event_key: str, status: str, attempts: int, error: str | None = None):
     if session_factory is None:
         return
     async with session_factory() as session:
-        row = await session.scalar(select(IntegrationEvent).where(IntegrationEvent.event_key == event_key))
+        row = await session.scalar(
+            select(IntegrationEvent).where(IntegrationEvent.event_key == event_key)
+        )
         if row:
             row.status = status
             row.attempts = max(row.attempts, attempts)
@@ -27,33 +33,18 @@ async def mark_event(event_key: str, status: str, attempts: int, error: str | No
             await session.commit()
 
 
-async def process_shopify_product_event(event: dict, settings) -> str:
-    """Validate and safely park Shopify events until an SAP write-capable tenant exists.
-
-    The current SAP Business Accelerator Hub sandbox is read-only. This worker
-    deliberately performs no SAP or other ERP business-record writes.
-    """
-    raw_payload = event.get("payload")
-    if isinstance(raw_payload, dict) and isinstance(raw_payload.get("payload"), dict):
-        product_payload = raw_payload.get("payload")
-        topic = str(event.get("topic") or raw_payload.get("topic") or "").lower().strip()
-    else:
-        product_payload = raw_payload
-        topic = str(event.get("topic") or "").lower().strip()
-
-    if not isinstance(product_payload, dict) or not product_payload.get("id"):
-        raise ValueError("Shopify product event is missing a valid product payload.")
-    if topic not in {"products/create", "products/update"}:
-        raise ValueError(f"Unsupported Shopify product topic: {topic or 'missing'}.")
-
-    # Both explicit controls must be enabled in a future authorized SAP write release.
-    if not settings.sync_write_enabled or not settings.sap_write_enabled:
-        return "awaiting_sap_write_enablement"
-    # No write implementation is intentionally exposed by the read-only sandbox connector.
-    return "awaiting_sap_write_enablement"
+async def event_is_terminal(event_key: str) -> bool:
+    """Avoid re-running already completed events after broker redelivery."""
+    if session_factory is None:
+        return False
+    async with session_factory() as session:
+        row = await session.scalar(
+            select(IntegrationEvent).where(IntegrationEvent.event_key == event_key)
+        )
+        return bool(row and row.status in TERMINAL_EVENT_STATUSES)
 
 
-async def consume_main(kind: str, queue, publish_channel, settings):
+async def consume_main(kind: str, queue, publish_channel):
     async with queue.iterator() as messages:
         async for message in messages:
             event = {}
@@ -61,43 +52,49 @@ async def consume_main(kind: str, queue, publish_channel, settings):
             attempt = 1
             try:
                 event = json.loads(message.body)
-                event_key = str(event["event_id"])
+                event_key = str(event.get("_synccore_event_key") or event["event_id"])
                 attempt = int((message.headers or {}).get("attempt", 0)) + 1
-                await mark_event(event_key, "processing", attempt)
 
+                if await event_is_terminal(event_key):
+                    await message.ack()
+                    continue
+
+                await mark_event(event_key, "processing", attempt)
                 if event.get("simulate_failure"):
                     raise RuntimeError("Simulated failure: test event requested a retry")
-                if not str(event.get("event_type", "")).startswith(kind + "."):
+
+                event_type = str(event.get("event_type", ""))
+                if kind == "record":
+                    entity_type = str(event.get("entity_type", ""))
+                    if not entity_type or not event_type.startswith(entity_type + "."):
+                        raise ValueError("Generic record event type must match its entity_type.")
+                elif not event_type.startswith(kind + "."):
                     raise ValueError("Event type does not match its queue")
 
-                if kind == "product" and event.get("source") == "shopify" and event.get("event_type") == "product.webhook":
-                    result = await process_shopify_product_event(event, settings)
-                    if result == "awaiting_sap_write_enablement":
-                        await mark_event(
-                            event_key,
-                            "awaiting_sap_write_enablement",
-                            attempt,
-                            "SAP sandbox is read-only. No SAP business record write was attempted.",
-                        )
-                        await message.ack()
-                        continue
+                # Workspace event routes create durable preview intents only.
+                # Destination writes remain behind the separate approval gate.
+                await enqueue_workspace_event_sync_triggers(event_key, event)
 
+                # This records successful envelope validation and routing only.
+                # It does not claim that a destination business record was written.
                 await mark_event(event_key, "pipeline_processed", attempt)
                 await message.ack()
             except Exception as exc:
-                event_key = str(event.get("event_id", event_key))
+                event_key = str(event.get("_synccore_event_key") or event.get("event_id", event_key))
                 attempt = int((message.headers or {}).get("attempt", attempt - 1)) + 1
                 if attempt < 5:
                     await mark_event(event_key, "retrying", attempt, str(exc))
+                    retry_message = aio_pika.Message(
+                        message.body,
+                        content_type="application/json",
+                        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                        message_id=event_key,
+                        headers={"attempt": attempt},
+                    )
                     await publish_channel.default_exchange.publish(
-                        aio_pika.Message(
-                            message.body,
-                            content_type="application/json",
-                            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-                            message_id=event_key,
-                            headers={"attempt": attempt},
-                        ),
+                        retry_message,
                         routing_key=f"{kind}.retry",
+                        mandatory=True,
                     )
                     await message.ack()
                 else:
@@ -110,8 +107,9 @@ async def consume_dead(kind: str, queue):
         async for message in messages:
             try:
                 event = json.loads(message.body)
+                event_key = str(event.get("_synccore_event_key") or event.get("event_id", ""))
                 await mark_event(
-                    str(event.get("event_id", "")),
+                    event_key,
                     "dead_letter",
                     int((message.headers or {}).get("attempt", 5)),
                     "Maximum attempts reached; message archived from RabbitMQ DLQ to PostgreSQL.",
@@ -131,13 +129,17 @@ async def run():
     channel = await connection.channel(publisher_confirms=True)
     await channel.set_qos(prefetch_count=10)
     queues = await declare_topology(channel)
+
     tasks = []
     for kind, configured in queues.items():
-        tasks.append(asyncio.create_task(consume_main(kind, configured["main"], channel, settings)))
+        tasks.append(asyncio.create_task(consume_main(kind, configured["main"], channel)))
         tasks.append(asyncio.create_task(consume_dead(kind, configured["dead"])))
+    tasks.append(asyncio.create_task(outbox_relay_loop()))
+
+    logger.info("SyncCore event consumers and transactional outbox relay are online.")
     print(
-        "SyncCore RabbitMQ workers online. Shopify product events are validated and held safely; "
-        "SAP business writes remain unavailable while the configured sandbox is read-only.",
+        "SyncCore RabbitMQ workers online. Workspace-aware envelopes, generic record routing "
+        "and transactional outbox are active; no unauthorized business writes are enabled.",
         flush=True,
     )
     try:

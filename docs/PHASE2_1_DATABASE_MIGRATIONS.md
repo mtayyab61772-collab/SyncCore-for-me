@@ -1,5 +1,3 @@
-[Reading 39 lines from start (total: 39 lines, 0 remaining)]
-
 # SyncCore Phase 2.1 — Database Migration Foundation
 
 ## Delivered
@@ -39,5 +37,3 @@ Review every generated migration before applying it. Never apply an autogenerate
 - Existing `AUTO_CREATE_DB_TABLES` behavior is unchanged for development compatibility. Production deployments should apply reviewed Alembic migrations and disable automatic `create_all` startup behavior.
 - This is a compatibility bootstrap for the current model set. Future schema changes should use explicit Alembic operations rather than editing this revision.
 - This milestone does not implement tenant isolation, OAuth credential storage, or production identity-provider integration.
-
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]

@@ -1,5 +1,3 @@
-[Reading 9 lines from start (total: 9 lines, 0 remaining)]
-
 # Phase 1 — Event processing and SAP-safe handling
 
 The Phase 1 worker validates, tracks, retries and archives Shopify/test events. It does not create or update SAP products, inventory records, Sales Orders, customers or Shopify inventory.

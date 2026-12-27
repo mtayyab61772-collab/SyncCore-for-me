@@ -1,5 +1,3 @@
-[Reading 79 lines from start (total: 79 lines, 0 remaining)]
-
 services:
   api:
     build:

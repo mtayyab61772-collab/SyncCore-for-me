@@ -1,5 +1,3 @@
-[Reading 27 lines from start (total: 27 lines, 0 remaining)]
-
 ﻿$ErrorActionPreference = "Stop"
 $publicDomain = "radiance-ensnare-king.ngrok-free.dev"
 $ngrok = Get-Command ngrok -ErrorAction SilentlyContinue

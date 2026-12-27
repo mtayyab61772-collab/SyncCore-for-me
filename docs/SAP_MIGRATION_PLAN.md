@@ -1,5 +1,3 @@
-[Reading 103 lines from start (total: 103 lines, 0 remaining)]
-
 # SyncCore SAP migration plan
 
 ## Objective

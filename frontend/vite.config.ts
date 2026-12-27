@@ -1,5 +1,3 @@
-[Reading 19 lines from start (total: 19 lines, 0 remaining)]
-
 ﻿import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -18,4 +16,3 @@ export default defineConfig({
     },
   },
 });
-

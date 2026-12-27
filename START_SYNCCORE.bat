@@ -1,5 +1,3 @@
-[Reading 121 lines from start (total: 121 lines, 0 remaining)]
-
 @echo off
 setlocal EnableExtensions
 title NEXAFAB SyncCore - One Click Launcher
@@ -51,7 +49,7 @@ if errorlevel 1 (
     for /L %%i in (1,1,60) do (
         docker info >nul 2>&1
         if not errorlevel 1 goto :docker_ready
-        timeout /t 2 /nobreak >nul
+        powershell -NoProfile -Command "Start-Sleep -Seconds 2"
     )
     echo [ERROR] Docker engine did not become ready within 120 seconds.
     echo Check Docker Desktop, then run this file again.
@@ -73,7 +71,7 @@ if errorlevel 1 (
 
 echo.
 echo [INFO] Starting PostgreSQL, RabbitMQ, Redis, API and worker...
-docker compose up -d --build
+docker compose --env-file "%ENV_FILE%" up -d --build
 if errorlevel 1 (
     echo.
     echo [ERROR] Docker Compose failed. Review the Docker Desktop logs.
@@ -90,7 +88,7 @@ for /L %%i in (1,1,45) do (
         set "API_READY=1"
         goto :api_checked
     )
-    timeout /t 2 /nobreak >nul
+    powershell -NoProfile -Command "Start-Sleep -Seconds 2"
 )
 
 :api_checked
@@ -105,7 +103,7 @@ echo.
 echo [INFO] Starting the SyncCore dashboard on port %FRONTEND_PORT%...
 start "NEXAFAB SyncCore Dashboard" cmd /k "cd /d ""%~dp0frontend"" && npx vite --host 127.0.0.1 --port %FRONTEND_PORT% --strictPort"
 
-timeout /t 3 /nobreak >nul
+powershell -NoProfile -Command "Start-Sleep -Seconds 3"
 start "" "http://127.0.0.1:%FRONTEND_PORT%"
 
 echo.
@@ -121,5 +119,3 @@ echo This launcher leaves cross-system write protections unchanged.
 echo The ngrok public tunnel is intentionally not started.
 echo.
 pause
-
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]

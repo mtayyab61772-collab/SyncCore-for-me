@@ -13,8 +13,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.sap_s4hana import SAPAPIError
-from app.connectors.shopify import ShopifyAPIError
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -145,12 +143,15 @@ def _rows_from_response(response: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _product_collection(provider: str) -> str:
+    """Return the provider-native read collection for canonical Product v1."""
+    return "product" if provider == "woocommerce" else "products"
+
+
 def _sample_complete(provider: str, response: dict[str, Any]) -> bool:
     data = response.get("data") or {}
-    if provider == "shopify":
-        return not bool(data.get("has_next_page"))
-    if provider == "sap_s4hana":
-        return not bool((data.get("pagination") or {}).get("next_page_available"))
+    if "has_more" in data:
+        return not bool(data.get("has_more"))
     return False
 
 
@@ -333,10 +334,12 @@ async def create_destination_payload_previews(
         source_connector = build_workspace_connector(source_connection, source_credentials)
         target_connector = build_workspace_connector(target_connection, target_credentials)
         source_response = await fetch_workspace_data(
-            source_connection.provider, source_connector, "products", limit=body.limit,
+            source_connection.provider, source_connector,
+            _product_collection(source_connection.provider), limit=body.limit,
         )
         target_response = await fetch_workspace_data(
-            target_connection.provider, target_connector, "products", limit=body.limit,
+            target_connection.provider, target_connector,
+            _product_collection(target_connection.provider), limit=body.limit,
         )
         source_records = _rows_from_response(source_response)
         target_records = _rows_from_response(target_response)
@@ -364,7 +367,7 @@ async def create_destination_payload_previews(
         )
     except HTTPException:
         raise
-    except (WorkspaceConnectorError, ShopifyAPIError, SAPAPIError, SecretStoreError) as exc:
+    except (WorkspaceConnectorError, SecretStoreError) as exc:
         raise HTTPException(status_code=502, detail=f"Payload preview could not read provider data ({type(exc).__name__}).") from None
     except Exception:
         raise HTTPException(status_code=500, detail="Payload preview could not be generated.") from None
@@ -389,15 +392,16 @@ async def create_destination_payload_previews(
             if target_match is not None:
                 target_record, target_result = target_match
         target_provider_version = None
-        if target_connection.provider == "shopify" and target_record is not None:
-            raw_version = target_record.get("updated_at")
+        if target_record is not None and target_connection.provider == "woocommerce":
+            raw_version = target_record.get("date_modified_gmt") or target_record.get("date_modified")
             target_provider_version = raw_version.strip() if isinstance(raw_version, str) else None
+        requires_provider_version = target_connection.provider == "woocommerce"
         eligible = (
             plan_item["identity_status"] == "matched_exact_sku"
             and source_result.status == "ready"
             and target_result is not None
             and target_result.status == "ready"
-            and (target_connection.provider != "shopify" or bool(target_provider_version))
+            and (not requires_provider_version or bool(target_provider_version))
         )
         if not eligible:
             skipped_count += 1
@@ -410,8 +414,8 @@ async def create_destination_payload_previews(
                 "target_mapping_status": target_result.status if target_result is not None else None,
                 "issue_codes": sorted(set(
                     plan_item["issue_codes"] + (
-                        ["SHOPIFY_TARGET_VERSION_UNAVAILABLE"]
-                        if target_connection.provider == "shopify" and not target_provider_version
+                        ["TARGET_PROVIDER_VERSION_UNAVAILABLE"]
+                        if requires_provider_version and not target_provider_version
                         else []
                     )
                 )),

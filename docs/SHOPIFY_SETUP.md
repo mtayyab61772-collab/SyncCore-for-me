@@ -1,5 +1,3 @@
-[Reading 43 lines from start (total: 43 lines, 0 remaining)]
-
 # Shopify development-store setup for NEXAFAB SyncCore
 
 Store: `nexafab-syncore.myshopify.com`

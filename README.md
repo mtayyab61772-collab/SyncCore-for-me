@@ -1,144 +1,192 @@
-[Reading 140 lines from start (total: 140 lines, 0 remaining)]
+# NEXAFAB SyncCore
 
-﻿# NEXAFAB SyncCore
+**Vendor-neutral business systems integration middleware.**
 
-**Enterprise integration middleware for SAP and multi-channel commerce.**
+NEXAFAB SyncCore is designed to connect different business applications through provider adapters and a shared data-exchange engine. The target scope includes CRM, ERP, ecommerce, accounting, inventory, warehouse, supply-chain and transport systems. Different companies can use different vendors; SyncCore provides a consistent integration layer between supported systems.
 
-NEXAFAB SyncCore is an integration middleware foundation for connecting ERP, commerce, and business applications through reusable connectors, normalized data models, controlled event processing, and auditable synchronization workflows. The current verified integration scope is Shopify, a read-only SAP S/4HANA Cloud sandbox, and a partial Zoho Inventory client; additional providers remain planned until their adapters are implemented and tested.
+The goal is not to build a Shopify-to-SAP product. Shopify and SAP are early provider adapters used to validate selected parts of the platform. Every external product still requires a compatible connector for its supported API, authentication and data model. There is no safe way to promise instant connectivity to every application without implementing and verifying those adapters.
 
-## Multi-store integration architecture
+## Architecture
 
-The intended topology is one SAP ERP integration connected to multiple commerce channels:
+    CRM / ERP / Ecommerce / Accounting / WMS / SCM / TMS / Other systems
+                                  |
+                     Provider-specific adapters
+            REST / GraphQL / OData / SOAP / webhooks / polling
+                                  |
+             Workspace authentication and secret management
+                                  |
+               Schema discovery and canonical data contracts
+                                  |
+                 Deterministic semantic mapping and rules
+                                  |
+               Validation, routing and sync orchestration
+                                  |
+              RabbitMQ event processing / retries / DLQ
+                                  |
+            Conflict checks, idempotency and execution approvals
+                                  |
+               Destination adapters and read-back checks
+                                  |
+                 Audit, monitoring and reconciliation
 
-```mermaid
-flowchart LR
-    SHOP[Shopify Store] <--> CORE[NEXAFAB SyncCore]
-    WOO[WooCommerce Store] <--> CORE
-    BIG[BigCommerce Store] <--> CORE
-    CORE <--> SAP[SAP ERP]
-```
+The central engine should remain provider-independent. Adapter code handles vendor-specific API details; shared services handle workspace isolation, data contracts, mapping, validation, routing, safety and observability.
 
+## Current implementation status
 
-## Connector status
+| Area | Current status |
+|---|---|
+| FastAPI backend and React/TypeScript dashboard | Implemented |
+| PostgreSQL models and Alembic migration foundation | Implemented; production DB migration still requires deployment validation |
+| RabbitMQ worker and event pipeline | Durable transactional outbox, confirmed publishing, workspace-aware normalized envelopes, generic record routing, retry/DLQ and tenant-scoped recovery; at-least-once delivery semantics; side-effecting consumer idempotency remains |
+| Redis service | Configured in local Compose stack |
+| Workspace identity and membership authorization | Implemented |
+| Workspace-specific encrypted connector credential references | Implemented; production KMS/secret manager integration remains a deployment requirement |
+| Schema discovery and deterministic mapping approvals | Implemented foundation; Generic REST workspace discovery persists sanitized connection-linked schema snapshots |
+| Workspace sync planning, payload preview, idempotency and conflict checks | Implemented foundation |
+| Execution approvals, attempt records and provider-neutral write contract | Implemented; provider/entity write admission remains fail-closed |
+| Universal Connector SDK and event envelope | Shared workspace-aware contracts, trusted plugin registry, normalized event envelope and RabbitMQ routing |
+| Generic REST connector | Workspace-scoped, read-only adapter; requires exact operator-approved HTTPS hostnames |
+| WooCommerce, ERPNext, HubSpot, Salesforce | Workspace-scoped read-only adapters |
+| Zoho Inventory | Partial client; not fully workspace-integrated |
+| BigCommerce | Planned; no active workspace adapter |
+| Provider-neutral conformance harness | Phase 5.36 sandbox connector and reusable read-adapter qualification suite implemented |
 
-| Platform | Current status | Verified scope |
-|---|---|---|
-| SAP S/4HANA Cloud | Read-only | Shared public sandbox reads; no business writes |
-| Shopify | Implemented | One configured store; product/order/inventory reads and webhook ingestion |
-| Zoho Inventory | Partial | REST resource client and connection verification |
-| WooCommerce | Planned | No working adapter yet |
-| BigCommerce | Planned | No working adapter yet |
-| ERPNext, Salesforce, HubSpot | Planned | No working adapters yet |
+Do not interpret a provider listed in the catalog as connectable until its implementation status, operator configuration, credentials, supported entities and operations have been verified. Workspace adapters share the same connector contract and registry. Generic REST additionally requires an exact operator hostname allowlist. See [docs/UNIVERSAL_CONNECTOR_SDK.md](docs/UNIVERSAL_CONNECTOR_SDK.md) for the adapter contract and extension model.
 
-The SAP sandbox contains shared sample data. It is not a private NEXAFAB tenant or a customer's production system.
+## Safety boundaries
 
-## Current Shopify ↔ SAP workflow
+- Workspace connection records are isolated by workspace and account.
+- Provider credentials are stored via the configured secret-store backend; they must not be committed or placed in connection configuration JSON.
+- Schema discovery and mapping previews are read-only.
+- Mapping rules must be deterministic, explicit and approved by an authorized workspace owner/admin.
+- A provider read capability does not imply write capability.
+- Provider/entity destination writes remain disabled unless adapter availability, provider schema, tenant qualification, atomic concurrency protection and explicit execution enablement are all independently verified.
+- The Phase 5.36 sandbox connector is test-only, performs no network requests and is not registered as a customer-facing provider.
+- Unknown write outcomes must be reconciled before any retry. They must never be blindly replayed.
 
-The current dashboard can read Shopify products and SAP product sample records, normalize Shopify product variants, compare exact identifiers, and save a persistent mapping-preview audit run.
+## Local development
 
-Important identifier rule: SAP's `Product` field is SAP's product identifier. It is not automatically the same thing as a Shopify SKU. SyncCore only reports exact string matches as candidates; other records require an explicit mapping agreed with the SAP customer.
+### Requirements
 
-The shared SAP sandbox returns at most 50 product records per request. This is a sample-data comparison, not a full-catalogue duplicate check.
+- Windows 10/11 or Linux/macOS development environment
+- Docker Desktop with WSL 2 on Windows
+- Python environment in backend/.venv
+- Node.js and npm for the frontend
 
-## Multi-channel workflows
+### Start the stack
 
-The unified integration layer is designed to support:
+From the repository root:
 
-- Store-specific authentication and connection health.
-- Product, variant, inventory, order, and fulfillment event ingestion where supported by each platform.
-- A canonical product and order representation across storefronts.
-- Explicit field and identifier mappings between each store and SAP.
-- Idempotent event handling, retries, dead-letter visibility, and audit history.
-- Per-tenant controls and permission-aware synchronization.
+    .\START_SYNCCORE.bat
 
-Platform capabilities and field mappings will be validated against each store's official API before enabling a production workflow.
+The current Windows launcher uses the local ports below:
 
-## Write capability and safety
+- Dashboard: http://127.0.0.1:5174
+- API health: http://127.0.0.1:8001/health
+- API documentation: http://127.0.0.1:8001/docs
+- RabbitMQ management: http://127.0.0.1:15672
 
-The current SAP sandbox connector is read-only. SyncCore does not create, update, or delete SAP records. The Shopify webhook worker validates and safely parks product events with the status `awaiting_sap_write_enablement`; it does not attempt business-record writes.
+Keep Docker Desktop, the backend containers and the Vite frontend process running while using the dashboard. The API may be healthy while an external provider is disconnected; check provider status separately.
 
-Both `SYNC_WRITE_ENABLED` and `SAP_WRITE_ENABLED` remain false. Do not enable writes against the shared sandbox. A production write workflow requires an authorized customer SAP tenant, approved API authentication and permissions, verified entity operations, SAP-specific field mapping, idempotency, retries, and audit controls.
+### Backend tests
 
-## API endpoints
+Run from the backend directory so the app package resolves correctly:
 
-- `GET /health` — API health.
-- `GET /api/v1/integrations` — integration configuration and connection status.
-- `GET /api/v1/connector-catalog` — connector catalog, capability metadata, and implementation readiness.
-- `GET /api/v1/shopify/status` — Shopify authentication and granted scopes.
-- `GET /api/v1/shopify/products` — Shopify products.
-- `GET /api/v1/shopify/orders` — Shopify orders.
-- `GET /api/v1/shopify/inventory` — Shopify inventory levels.
-- `GET /api/v1/sap/status` — SAP sandbox connectivity.
-- `GET /api/v1/sap/business-partners?top=10`
-- `GET /api/v1/sap/products?top=10`
-- `GET /api/v1/sap/sales-orders?top=10`
-- `GET /api/v1/shopify/products/mapping-preview` — no-write mapping preview.
-- `POST /api/v1/sync/previews/shopify-products-to-sap` — save a read-only mapping preview and audit events.
-- `GET /api/v1/sync/runs` and `GET /api/v1/sync/runs/{run_id}/events` — persistent audit history.
-- `POST /api/v1/webhooks/shopify/events` — verified Shopify webhook event receiver.
-- `GET /api/v1/webhooks/shopify/status` — webhook queue and processing status.
+    Set-Location backend
+    .\.venv\Scripts\python.exe -m pytest tests -q
 
-Interactive API documentation: `http://127.0.0.1:8000/docs`
+### Frontend production build
 
-## Local configuration
+Run from the frontend directory:
 
-Create the local secret directory and copy the example template:
+    Set-Location frontend
+    npm ci
+    npm run build
 
-```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.nexafab-synccore"
-Copy-Item .env.example "$env:USERPROFILE\.nexafab-synccore\.env"
-```
+### Database migrations
 
-Configure Shopify and SAP credentials only in the local environment file. Never commit credentials or paste them into chat.
+From the backend directory, after DATABASE_URL points to the intended database and a backup has been taken:
 
-SAP configuration:
+    .\.venv\Scripts\python.exe -m alembic upgrade head
+    .\.venv\Scripts\python.exe -m alembic current
 
-```dotenv
-SAP_SANDBOX_BASE_URL=https://sandbox.api.sap.com/s4hanacloud
-SAP_API_KEY=your-sap-api-key
-SYNC_WRITE_ENABLED=false
-SAP_WRITE_ENABLED=false
-```
+For production, apply reviewed migrations as a deployment step. The Alembic environment uses `DATABASE_URL` when present; otherwise it falls back to the development URL in `alembic.ini`. Do not rely on ORM create_all to alter existing tables. Disable automatic table creation in production.
 
-See [docs/SAP_SETUP.md](docs/SAP_SETUP.md) for SAP sandbox and customer-tenant requirements. See [docs/SHOPIFY_SETUP.md](docs/SHOPIFY_SETUP.md) for the Shopify development store. The migration checklist is in [docs/SAP_MIGRATION_PLAN.md](docs/SAP_MIGRATION_PLAN.md).
+## Local secrets
 
-## Database schema migrations
+The Windows launcher reads the private environment file at:
 
-Alembic is used to manage schema changes. From the `backend` directory, with `DATABASE_URL` configured:
+    %USERPROFILE%\.nexafab-synccore\.env
 
-```powershell
-.\\.venv\\Scripts\\python.exe -m alembic upgrade head
-.\\.venv\\Scripts\\python.exe -m alembic current
-```
+Use .env.example as the template. Configure the secret-store backend and encryption key before using workspace credential endpoints. Never commit .env, provider keys, client secrets, API tokens or private certificates.
 
-Review autogenerated migrations before applying them. The initial bootstrap revision creates missing tables without dropping existing data. Production deployments should use reviewed migrations and disable automatic `create_all` startup behavior.
+For production, protect the encrypted secret directory using operating-system ACLs and use a managed KMS/secret manager with key rotation and backup procedures.
 
-See [docs/PHASE2_1_DATABASE_MIGRATIONS.md](docs/PHASE2_1_DATABASE_MIGRATIONS.md).
+## Key API groups
 
-## Run the development stack
+- /health - API health only; does not prove external provider connectivity.
+- /api/v1/connector-catalog - provider catalog and declared capability status.
+- /api/v1/workspaces - workspace and membership operations.
+- /api/v1/workspaces/{workspace_id}/connections - workspace-owned provider connections.
+- /api/v1/semantic-mapping - schema discovery, mapping rules and approvals.
+- /api/v1/sync - sync planning, previews and run history.
+- /api/v1/events - global development event queue, worker status and transactional outbox status.
+- /api/v1/workspaces/{workspace_id}/connections/{connection_id}/events - authenticated normalized workspace event ingestion.
+- /api/v1/workspaces/{workspace_id}/events - workspace-scoped event metadata history and retry controls.
+- /api/v1/sync/authorizations and execution routes - guarded execution workflow.
+- /api/v1/write-readiness - provider/entity read and write-admission status.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\start-dev.ps1
-```
+See docs/DEVELOPMENT_STATUS.md for detailed milestone history and docs/UNIVERSAL_CONNECTOR_SDK.md for the connector extension model.
 
-- Dashboard: `http://127.0.0.1:5173`
-- API: `http://127.0.0.1:8000`
-- API docs: `http://127.0.0.1:8000/docs`
+## What “complete” means for a customer deployment
 
-Stop Docker services with:
+A reusable middleware codebase is not production-ready merely because its dashboard loads or unit tests pass. Before a customer launch, SyncCore still needs a deployment-specific security review, production database migration, managed secret storage, monitored queue infrastructure, backups and restore drills, network egress controls, provider contract tests, rate-limit handling, operational alerting and end-to-end tests between at least two authorized provider accounts. Each provider's real API scopes and data mappings must also be verified with that customer.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\stop-dev.ps1
-```
+NEXAFAB SyncCore is an evolving platform. Provider capabilities are only enabled after implementation and verification.
+## Generic REST connector (read-only)
 
-PostgreSQL, RabbitMQ, and Redis volumes are retained. The migration does not drop database tables or volumes.
+The Generic REST adapter is a reusable bridge for APIs that expose JSON record collections. It is not an unrestricted URL proxy and it does not make an API compatible if that API uses custom authentication, proprietary pagination or a non-JSON contract.
 
-## SAP Business One
+### Operator host approval
 
-SAP Business One is a separate product and API surface from SAP S/4HANA Cloud. SyncCore does not currently claim Business One compatibility. A dedicated Business One connector and authorized test environment must be implemented and validated separately.
+Before a workspace can register a Generic REST connection, the operator must set an exact DNS hostname allowlist in the private backend environment file:
 
-## Development status
+    SYNCCORE_GENERIC_REST_ALLOWED_HOSTS=api.example.com,services.example.org
 
-The current codebase includes a Shopify single-store connector, a read-only SAP S/4HANA Cloud sandbox connector, and a partial Zoho Inventory client. WooCommerce, BigCommerce, ERPNext, Salesforce, and HubSpot are catalogued as planned—not deployed. Workspace and connection management are under development; legacy synchronization routes are not yet workspace-scoped. See `docs/DEVELOPMENT_STATUS.md` for verified scope and test results.
+Use DNS hostnames only. Do not include a scheme, ports, paths or wildcards. Keep this setting empty to disable Generic REST. Restart/rebuild the backend after changing it. Do not allow internal, private or metadata service hostnames. Production deployments must also enforce outbound network restrictions at the firewall/container/network layer; application DNS checks do not replace an egress firewall.
 
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]
+### Workspace connection configuration
+
+The dashboard supports an HTTPS API origin, an entity-to-relative-path JSON object, response-array field name and one authentication profile:
+
+- Bearer token: encrypted credential key token.
+- API key header: encrypted credential key api_key, with a configurable non-reserved header name.
+- HTTP Basic: encrypted credential keys username and password.
+
+Example entity configuration:
+
+    {
+      "base_url": "https://api.example.com",
+      "entities": {
+        "contacts": "/v1/contacts",
+        "companies": "/v1/companies"
+      },
+      "response_key": "data",
+      "auth_type": "bearer"
+    }
+
+The API host must match the operator allowlist and external_account_id. Entity paths must be relative paths with no host, query, fragment, traversal or encoded path segments.
+
+### Runtime contract and limits
+
+- Read-only HTTPS GET requests only. No create/update/delete actions.
+- Pagination uses limit and offset; maximum 100 records per page.
+- A JSON response may be a root array or an object containing the configured response-array key.
+- Each response record must be a JSON object. An optional boolean has_more controls paging; otherwise a full page indicates another page may exist.
+- Redirects are blocked. Environment proxy variables are not trusted (trust_env=false).
+- DNS is checked for globally routable addresses before requests, and private/non-public resolutions are rejected.
+- Each response is streamed with a hard 5 MiB size limit.
+- Schema discovery samples at most 10 records and persists field paths/types/hash/sample count only. Record values and credentials are not saved in the schema snapshot.
+- Generic REST is not a provider-specific OAuth client. Providers requiring OAuth refresh, signed requests, nonstandard pagination, webhook signatures or custom envelopes need a dedicated adapter.
+
+A connection remains read-only and sync_enabled=false. The Generic REST connector must not be enabled for write execution merely because the source endpoint supports GET.

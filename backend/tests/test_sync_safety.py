@@ -6,11 +6,11 @@ def _keys(**overrides):
         "workspace_id": "workspace-1",
         "source_connection_id": "source-1",
         "target_connection_id": "target-1",
-        "source_provider": "shopify",
-        "target_provider": "sap_s4hana",
+        "source_provider": "generic_rest",
+        "target_provider": "woocommerce",
         "entity_type": "product",
-        "source_record_id": "shopify-product-1",
-        "target_record_id": "sap-product-1",
+        "source_record_id": "source-record-1",
+        "target_record_id": "target-record-1",
         "payload_hash": stable_hash({"ProductDescription": "Desk"}),
         "source_snapshot_hash": stable_hash({"sku": "D-1"}),
         "target_snapshot_hash": stable_hash({"sku": "D-1", "name": "Desk"}),
@@ -42,11 +42,31 @@ def test_logical_key_changes_for_a_different_target_connection():
     assert original[1] != other_target[1]
 
 
+def test_target_snapshot_hash_binds_provider_version_for_every_provider():
+    canonical = {"sku": "SKU-001", "name": "Desk"}
+    first = build_target_snapshot_hash(
+        provider="woocommerce", canonical_snapshot=canonical, provider_version="v1"
+    )
+    replay = build_target_snapshot_hash(
+        provider="woocommerce", canonical_snapshot=canonical, provider_version="v1"
+    )
+    changed = build_target_snapshot_hash(
+        provider="woocommerce", canonical_snapshot=canonical, provider_version="v2"
+    )
+    unversioned = build_target_snapshot_hash(
+        provider="erpnext", canonical_snapshot=canonical, provider_version=None
+    )
+
+    assert first == replay
+    assert first != changed
+    assert unversioned == stable_hash(canonical)
+
+
 def test_mapping_profile_hash_tracks_approval_and_version_changes():
     class Rule:
         def __init__(self, approved, version):
             self.id = "rule-1"
-            self.provider = "shopify"
+            self.provider = "generic_rest"
             self.entity_type = "product"
             self.source_path = "title"
             self.concept_id = "product.name"
@@ -57,9 +77,9 @@ def test_mapping_profile_hash_tracks_approval_and_version_changes():
             self.version = version
 
     base = {
-        "source_provider": "shopify",
-        "target_provider": "sap_s4hana",
-        "contract_id": "synccore.sap.product.v1",
+        "source_provider": "generic_rest",
+        "target_provider": "woocommerce",
+        "contract_id": "synccore.generic.record.v1",
         "contract_version": "1.0.0",
         "source_rules": [Rule(True, "1")],
         "target_rules": [],

@@ -1,5 +1,3 @@
-[Reading 17 lines from start (total: 17 lines, 0 remaining)]
-
 ﻿$ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $secretEnv = Join-Path $env:USERPROFILE ".nexafab-synccore\.env"

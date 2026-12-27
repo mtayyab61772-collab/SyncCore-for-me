@@ -1,5 +1,3 @@
-[Reading 23 lines from start (total: 23 lines, 0 remaining)]
-
 # NEXAFAB SyncCore — Product case study
 
 ## Overview

@@ -1,5 +1,3 @@
-[Reading 27 lines from start (total: 27 lines, 0 remaining)]
-
 import urllib.request, json, datetime, statistics, time
 
 base = "http://127.0.0.1:8001"
@@ -25,5 +23,5 @@ print(json.dumps({
     "event_receive_to_pipeline_processed_ms": latency_ms,
     "health_http_ms_samples": [round(value, 2) for value in samples],
     "health_http_median_ms": round(statistics.median(samples), 2),
-    "note": "Pipeline-only timing, not a Shopify-to-SAP business synchronization latency measurement.",
+    "note": "Pipeline-only timing, not a cross-system business synchronization latency measurement.",
 }))

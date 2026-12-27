@@ -1,5 +1,3 @@
-[Reading 61 lines from start (total: 61 lines, 0 remaining)]
-
 import pytest
 from pydantic import ValidationError
 
@@ -19,19 +17,19 @@ def test_workspace_name_rejects_blank_or_single_character(name):
 
 def test_connection_metadata_is_normalized():
     connection = ConnectionCreate(
-        provider=" Shopify ",
+        provider=" GENERIC_REST ",
         external_account_id=" store-001 ",
         display_name=" Main Store ",
         configuration={"region": "eu-west"},
     )
-    assert connection.provider == "shopify"
+    assert connection.provider == "generic_rest"
     assert connection.external_account_id == "store-001"
     assert connection.display_name == "Main Store"
 
 
 def test_connection_rejects_blank_external_account_id():
     with pytest.raises(ValidationError):
-        ConnectionCreate(provider="shopify", external_account_id="   ")
+        ConnectionCreate(provider="generic_rest", external_account_id="   ")
 
 
 @pytest.mark.parametrize(
@@ -48,7 +46,7 @@ def test_connection_rejects_blank_external_account_id():
 def test_connection_rejects_secret_like_keys_recursively(configuration):
     with pytest.raises(ValidationError):
         ConnectionCreate(
-            provider="shopify",
+            provider="generic_rest",
             external_account_id="store-001",
             configuration=configuration,
         )
@@ -56,7 +54,7 @@ def test_connection_rejects_secret_like_keys_recursively(configuration):
 
 def test_connection_allows_non_secret_configuration():
     connection = ConnectionCreate(
-        provider="shopify",
+        provider="generic_rest",
         external_account_id="store-001",
         configuration={"region": "eu-west", "api_version": "2026-10"},
     )

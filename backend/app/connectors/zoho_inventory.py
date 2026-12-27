@@ -1,5 +1,3 @@
-[Reading 70 lines from start (total: 70 lines, 0 remaining)]
-
 from typing import Any
 
 import httpx

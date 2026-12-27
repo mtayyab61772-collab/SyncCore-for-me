@@ -1,5 +1,3 @@
-[Reading 41 lines from start (total: 41 lines, 0 remaining)]
-
 from collections.abc import AsyncIterator
 
 from fastapi import HTTPException

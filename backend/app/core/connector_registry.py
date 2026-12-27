@@ -75,46 +75,6 @@ def build_default_registry() -> ConnectorRegistry:
     registry = ConnectorRegistry()
 
     registry.register(ConnectorDefinition(
-        provider="shopify",
-        display_name="Shopify",
-        category="ecommerce",
-        implementation_status="implemented",
-        supported_entities=(
-            "product", "variant", "order", "inventory", "location",
-        ),
-        supported_operations=("read", "webhook_ingestion"),
-        authentication="workspace_client_credentials_grant",
-        account_mode="workspace_connection",
-        multi_account_ready=True,
-        implementation_file="backend/app/connectors/shopify.py",
-        notes=(
-            "Workspace verification and read-only data requests resolve each "
-            "connection's own shop domain, client ID and client secret. Writes "
-            "and synchronization remain disabled."
-        ),
-    ))
-
-    registry.register(ConnectorDefinition(
-        provider="sap_s4hana",
-        display_name="SAP S/4HANA Cloud",
-        category="erp",
-        implementation_status="read_only",
-        supported_entities=(
-            "product", "business_partner", "sales_order", "material_stock",
-        ),
-        supported_operations=("read",),
-        authentication="workspace_sandbox_api_key",
-        account_mode="workspace_connection",
-        multi_account_ready=True,
-        implementation_file="backend/app/connectors/sap_s4hana.py",
-        notes=(
-            "Each workspace connection supplies its own API key for the "
-            "approved shared public read-only sandbox. Customer-tenant URLs, "
-            "OAuth and business-record writes are not enabled."
-        ),
-    ))
-
-    registry.register(ConnectorDefinition(
         provider="zoho_inventory",
         display_name="Zoho Inventory",
         category="inventory",
@@ -134,13 +94,102 @@ def build_default_registry() -> ConnectorRegistry:
         ),
     ))
 
+    registry.register(ConnectorDefinition(
+        provider="generic_rest",
+        display_name="Generic REST API",
+        category="general",
+        implementation_status="implemented",
+        supported_entities=("workspace_configured",),
+        supported_operations=("read", "schema_discovery"),
+        authentication="bearer_or_api_key_header_or_basic",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
+        implementation_file="backend/app/connectors/generic_rest.py",
+        notes=(
+            "Read-only REST adapter with per-workspace endpoint definitions. "
+            "Disabled until the operator allowlists the exact HTTPS API hostname "
+            "using SYNCCORE_GENERIC_REST_ALLOWED_HOSTS."
+        ),
+    ))
+
+    registry.register(ConnectorDefinition(
+        provider="woocommerce",
+        display_name="WooCommerce",
+        category="ecommerce",
+        implementation_status="read_only",
+        supported_entities=("product", "order"),
+        supported_operations=("read", "schema_discovery"),
+        authentication="workspace_consumer_key_secret",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
+        implementation_file="backend/app/connectors/woocommerce_workspace.py",
+        notes=(
+            "Workspace-isolated WooCommerce REST API v3 adapter. HTTPS Basic Auth "
+            "with per-connection consumer keys; products and orders are GET-only. "
+            "No writes, webhooks or automatic sync are enabled."
+        ),
+    ))
+
+    registry.register(ConnectorDefinition(
+        provider="erpnext",
+        display_name="ERPNext",
+        category="erp",
+        implementation_status="read_only",
+        supported_entities=(
+            "product", "contact", "company", "customer", "supplier", "address",
+            "location", "warehouse", "inventory_balance", "sales_order",
+            "purchase_order", "shipment", "invoice", "payment", "employee",
+        ),
+        supported_operations=("read", "schema_discovery"),
+        authentication="workspace_api_key_secret",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
+        implementation_file="backend/app/connectors/erpnext_workspace.py",
+        notes=(
+            "Workspace-isolated Frappe/ERPNext REST adapter. Explicit DocType "
+            "allowlist, API-key token auth, bounded GET-only reads and sanitized "
+            "schema discovery. No writes, arbitrary RPC or automatic sync."
+        ),
+    ))
+
+    registry.register(ConnectorDefinition(
+        provider="hubspot",
+        display_name="HubSpot",
+        category="crm",
+        implementation_status="read_only",
+        supported_entities=("contact", "company"),
+        supported_operations=("read", "schema_discovery"),
+        authentication="workspace_private_app_token",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
+        implementation_file="backend/app/connectors/hubspot_workspace.py",
+        notes=(
+            "Workspace-isolated HubSpot CRM Objects API adapter for contacts and "
+            "companies. Private-app bearer token, bounded GET-only reads and "
+            "sanitized schema discovery. Deals and writes are not enabled."
+        ),
+    ))
+
+    registry.register(ConnectorDefinition(
+        provider="salesforce",
+        display_name="Salesforce",
+        category="crm",
+        implementation_status="read_only",
+        supported_entities=("contact", "company"),
+        supported_operations=("read", "schema_discovery"),
+        authentication="workspace_oauth_access_token",
+        account_mode="workspace_connection",
+        multi_account_ready=True,
+        implementation_file="backend/app/connectors/salesforce_workspace.py",
+        notes=(
+            "Workspace-isolated Salesforce REST API v66.0 adapter for Contact "
+            "and Account. Fixed SOQL field allowlists, validated nextRecordsUrl "
+            "continuations, read-only sObject describe. No writes or automatic sync."
+        ),
+    ))
+
     planned = (
-        ("woocommerce", "WooCommerce", "ecommerce"),
         ("bigcommerce", "BigCommerce", "ecommerce"),
-        ("erpnext", "ERPNext", "erp"),
-        ("salesforce", "Salesforce", "crm"),
-        ("hubspot", "HubSpot", "crm"),
-        ("generic_rest", "Generic REST API", "general"),
     )
     for provider, display_name, category in planned:
         registry.register(ConnectorDefinition(

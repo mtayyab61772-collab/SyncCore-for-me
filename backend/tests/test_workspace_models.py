@@ -1,5 +1,3 @@
-[Reading 84 lines from start (total: 84 lines, 0 remaining)]
-
 import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +18,11 @@ def test_workspace_and_connection_tables_are_additive_and_createable():
         "integration_accounts",
         "sync_runs",
         "sync_events",
+        "workspace_sync_runs",
+        "workspace_sync_events",
+        "destination_mapping_rules",
+        "destination_mapping_rule_audit",
+        "workspace_sync_payload_previews",
     }.issubset(tables)
 
     connection_columns = {
@@ -43,17 +46,17 @@ def test_same_external_store_can_be_connected_in_different_workspaces():
         session.add_all([
             IntegrationConnection(
                 workspace_id=first.id,
-                provider="shopify",
+                provider="generic_rest",
                 external_account_id="store-123",
                 display_name="Client A store",
-                credential_ref="secret://workspace-a/shopify/store-123",
+                credential_ref="secret://workspace-a/generic_rest/store-123",
             ),
             IntegrationConnection(
                 workspace_id=second.id,
-                provider="shopify",
+                provider="generic_rest",
                 external_account_id="store-123",
                 display_name="Client B store",
-                credential_ref="secret://workspace-b/shopify/store-123",
+                credential_ref="secret://workspace-b/generic_rest/store-123",
             ),
         ])
         session.commit()
@@ -72,14 +75,14 @@ def test_duplicate_provider_account_is_rejected_inside_same_workspace():
 
         session.add(IntegrationConnection(
             workspace_id=workspace.id,
-            provider="shopify",
+            provider="generic_rest",
             external_account_id="store-123",
         ))
         session.commit()
 
         session.add(IntegrationConnection(
             workspace_id=workspace.id,
-            provider="shopify",
+            provider="generic_rest",
             external_account_id="store-123",
         ))
         with pytest.raises(IntegrityError):

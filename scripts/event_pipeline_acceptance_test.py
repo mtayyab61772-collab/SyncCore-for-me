@@ -1,5 +1,3 @@
-[Reading 16 lines from start (total: 16 lines, 0 remaining)]
-
 import urllib.request,json,time
 base="http://127.0.0.1:8001"
 body=json.dumps({"event_type":"order.test","entity_id":"ACCEPTANCE-ORDER-PIPELINE","simulate_failure":False}).encode()

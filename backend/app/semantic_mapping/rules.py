@@ -16,7 +16,7 @@ class MappingRule(BaseModel):
 
     rule_id: str
     provider: str
-    entity_type: Literal["product"] = "product"
+    entity_type: str = "product"
     source_path: str
     concept_id: str
     transforms: tuple[TransformOperation, ...] = ()
@@ -32,6 +32,16 @@ class MappingRule(BaseModel):
         normalized = value.strip().lower()
         if not normalized:
             raise ValueError("provider cannot be empty")
+        return normalized
+
+    @field_validator("entity_type")
+    @classmethod
+    def normalize_entity_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if not normalized or not normalized[0].isalpha() or not all(
+            character.isalnum() or character == "_" for character in normalized
+        ):
+            raise ValueError("entity_type must be a normalized canonical entity key")
         return normalized
 
     @field_validator("source_path", "concept_id", "rule_id")
@@ -51,35 +61,6 @@ class MappingRule(BaseModel):
 
 
 DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
-    MappingRule(
-        rule_id="sap-material-number-v1", provider="sap_s4hana",
-        source_path="Material Number", concept_id="product.identifier.sap_material_number",
-        transforms=("trim",), approved=True,
-        description="Preserve SAP's material number as a SAP-specific identifier.",
-    ),
-    MappingRule(
-        rule_id="sap-product-id-v1", provider="sap_s4hana",
-        source_path="Product", concept_id="product.identifier.sap_product_id",
-        transforms=("trim",), approved=True,
-        description="Preserve the SAP API Product identifier as a SAP-specific identifier.",
-    ),
-    MappingRule(
-        rule_id="sap-material-description-v1", provider="sap_s4hana",
-        source_path="Material Description", concept_id="product.name",
-        transforms=("trim", "normalize_whitespace"), approved=True,
-    ),
-    MappingRule(
-        rule_id="sap-plant-stock-review-v1", provider="sap_s4hana",
-        source_path="Plant Stock", concept_id="inventory.on_hand.value",
-        transforms=("to_decimal",), approved=False,
-        description="Requires verified plant, storage location, stock type and unit semantics.",
-    ),
-    MappingRule(
-        rule_id="sap-material-price-review-v1", provider="sap_s4hana",
-        source_path="Material Price", concept_id="pricing.sales.amount",
-        transforms=("to_decimal",), approved=False,
-        description="A material/valuation price is not automatically a sales price.",
-    ),
     MappingRule(
         rule_id="netsuite-item-id-v1", provider="netsuite",
         source_path="Item ID", concept_id="product.identifier.netsuite_item_id",
@@ -103,59 +84,26 @@ DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
         transforms=("to_decimal",), approved=False,
         description="Requires currency, price level and effective-date context.",
     ),
-    MappingRule(
-        rule_id="shopify-product-id-v1", provider="shopify",
-        source_path="Product ID", concept_id="product.identifier.shopify_product_id",
-        transforms=("trim",), approved=True,
-        description="Preserve Shopify's product ID; it is not a SKU.",
-    ),
-    MappingRule(
-        rule_id="shopify-title-v1", provider="shopify",
-        source_path="Title", concept_id="product.name",
-        transforms=("trim", "normalize_whitespace"), approved=True,
-    ),
-    MappingRule(
-        rule_id="shopify-sku-v1", provider="shopify",
-        source_path="SKU", concept_id="product.sku",
-        transforms=("trim",), approved=True,
-    ),
-    MappingRule(
-        rule_id="shopify-inventory-review-v1", provider="shopify",
-        source_path="Inventory", concept_id="inventory.available.value",
-        transforms=("to_decimal",), approved=False,
-        description="Requires the inventory API's quantity type and location context.",
-    ),
-    MappingRule(
-        rule_id="shopify-price-review-v1", provider="shopify",
-        source_path="Price", concept_id="pricing.sales.amount",
-        transforms=("to_decimal",), approved=False,
-        description="Requires currency and price context before synchronization.",
-    ),
-    # Actual normalized fields exposed by SyncCore's current Shopify connector.
-    MappingRule(
-        rule_id="shopify-connector-external-id-v1", provider="shopify",
-        source_path="external_id", concept_id="product.identifier.shopify_product_id",
-        transforms=("trim",), approved=True,
-        description="Shopify connector DTO product identifier; distinct from SKU.",
-    ),
-    MappingRule(
-        rule_id="shopify-connector-title-v1", provider="shopify",
-        source_path="title", concept_id="product.name",
-        transforms=("trim", "normalize_whitespace"), approved=True,
-        description="Shopify connector DTO product title.",
-    ),
 
+    # WooCommerce REST product DTOs. Price values stay unmapped by default:
+    # Woo price fields need currency/tax/price-list context before canonical use.
     MappingRule(
-        rule_id="shopify-connector-single-variant-sku-v1", provider="shopify",
+        rule_id="woocommerce-product-name-v1", provider="woocommerce",
+        source_path="name", concept_id="product.name",
+        transforms=("trim", "normalize_whitespace"), approved=True,
+        description="WooCommerce product display name.",
+    ),
+    MappingRule(
+        rule_id="woocommerce-product-sku-v1", provider="woocommerce",
         source_path="sku", concept_id="product.sku",
         transforms=("trim",), approved=True,
-        description="Uses the sole variant SKU only when the Shopify product contains exactly one variant.",
+        description="WooCommerce product SKU; used only as an exact identity candidate.",
     ),
     MappingRule(
-        rule_id="shopify-total-inventory-review-v1", provider="shopify",
-        source_path="total_inventory", concept_id="inventory.on_hand.value",
-        transforms=("to_decimal",), approved=False,
-        description="Aggregate total inventory requires quantity/location interpretation before mapping.",
+        rule_id="woocommerce-product-description-v1", provider="woocommerce",
+        source_path="description", concept_id="product.description",
+        transforms=("trim",), approved=True,
+        description="WooCommerce product description; HTML content is treated as text for staging.",
     ),
  )
 

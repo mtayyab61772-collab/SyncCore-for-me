@@ -1,5 +1,7 @@
-"""Workspace-scoped snapshot-bound controlled execution attempts (Phase 5.8)."""
+"""Workspace-scoped, approval-bound controlled execution (Phase 5.27)."""
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 from typing import Any, Literal
 from uuid import UUID
 
@@ -9,9 +11,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
-from app.connectors.shopify import ShopifyAPIError
 from app.core.auth import AuthenticatedIdentity, get_current_identity
+from app.core.destination_write_contracts import (
+    DestinationWriteConnector,
+    DestinationWriteContractError,
+    DestinationWriteRequest,
+    canonical_payload_hash,
+    reconcile_destination_write,
+)
 from app.database import get_db_session
 from app.models import (
     IntegrationConnection, WorkspaceMember, WorkspaceSyncEvent,
@@ -20,9 +27,9 @@ from app.models import (
 )
 from app.services.credential_resolver import resolve_connection_credentials
 from app.services.execution_engine import build_attempt_result, stable_attempt_key
+from app.services.provider_entity_capabilities import destination_write_capability
 from app.services.secret_store import SecretStoreError, get_secret_store
-from app.services.shopify_write_adapter import ShopifyProductWriteAdapter, ShopifyWriteBlocked
-from app.services.target_execution_lock import TargetExecutionLockError, acquire_shopify_target_lock
+from app.services.target_execution_lock import TargetExecutionLockError, acquire_target_execution_lock
 from app.services.workspace_connectors import WorkspaceConnectorError, build_workspace_connector
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/sync", tags=["controlled-sync-execution"])
@@ -37,6 +44,16 @@ def _utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _destination_adapter_contract_hash(provider: str, entity_type: str) -> str:
+    contract = {
+        "provider": provider,
+        "entity_type": entity_type,
+        "contract_version": "synccore-destination-write-v1",
+    }
+    encoded = json.dumps(contract, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 async def _active_member(workspace_id: UUID, identity: AuthenticatedIdentity, session: AsyncSession) -> WorkspaceMember:
@@ -71,7 +88,7 @@ async def create_execution_attempt(
     identity: AuthenticatedIdentity = Depends(get_current_identity),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
-    """Execute one approved Shopify product update or record a safe blocked outcome.
+    """Execute one approved destination operation or record a safe blocked outcome.
 
     The attempt is committed as in_progress before a provider mutation is sent.
     Duplicate requests replay the ledger entry instead of issuing a second write.
@@ -113,24 +130,34 @@ async def create_execution_attempt(
         raise HTTPException(status_code=409, detail="The approval does not satisfy separation of duties.")
     if authorization.target_connection_id != operation.target_connection_id:
         raise HTTPException(status_code=409, detail="The authorization target connection does not match the operation.")
+    operation_schema_hash = (operation.metadata_json or {}).get("target_schema_hash")
+    write_capability = destination_write_capability(operation.target_provider, operation.entity_type)
+    if (
+        not isinstance(operation_schema_hash, str)
+        or len(operation_schema_hash) != 64
+        or any(character not in "0123456789abcdef" for character in operation_schema_hash)
+    ):
+        raise HTTPException(status_code=409, detail="The operation has no valid target schema fingerprint. Run a fresh schema-aware safety check and request approval again.")
     fingerprint_pairs = (
         (authorization.logical_operation_key, operation.logical_operation_key),
         (authorization.idempotency_key, operation.idempotency_key),
         (authorization.payload_hash, operation.payload_hash),
         (authorization.source_snapshot_hash, operation.source_snapshot_hash),
         (authorization.target_snapshot_hash, operation.target_snapshot_hash),
+        (authorization.target_schema_hash, operation_schema_hash),
+        (authorization.write_capability_hash, write_capability.policy_hash),
         (authorization.mapping_profile_hash, operation.mapping_profile_hash),
     )
     if any(not left or left != right for left, right in fingerprint_pairs):
         raise HTTPException(status_code=409, detail="Approved fingerprints no longer match the operation. Request fresh safety checks and approval.")
     if authorization.target_provider_version != operation.target_provider_version:
         raise HTTPException(status_code=409, detail="The approved provider version no longer matches the operation.")
-    if operation.target_provider == "shopify" and not operation.target_provider_version:
-        raise HTTPException(status_code=409, detail="The approved Shopify target version is missing. Rebuild the preview and approval.")
 
     preview = await session.get(WorkspaceSyncPayloadPreview, operation.preview_id) if operation.preview_id else None
     if preview is None or preview.workspace_id != workspace_id or preview.run_id != run_id or preview.status != "ready_for_review":
         raise HTTPException(status_code=409, detail="A ready, workspace-scoped payload preview is required.")
+    if (preview.preview_json or {}).get("target_schema_hash") != operation_schema_hash:
+        raise HTTPException(status_code=409, detail="The target schema fingerprint no longer matches the approved preview.")
     candidate = next((item for item in (preview.preview_json or {}).get("items", [])
                       if item.get("source_record_id") == operation.source_record_id
                       and item.get("target_record_id") == operation.target_record_id), None)
@@ -152,13 +179,7 @@ async def create_execution_attempt(
     if source is None or target is None or source.status != "connected" or target.status != "connected":
         raise HTTPException(status_code=409, detail="Both workspace connections must remain connected.")
 
-    settings = get_settings()
-    adapter_enabled = bool(
-        body.mode == "execute"
-        and target.provider == "shopify"
-        and operation.entity_type == "product"
-        and settings.shopify_write_enabled
-    )
+    adapter_enabled = bool(body.mode == "execute" and write_capability.admitted)
     attempt_key_arguments = {
         "workspace_id": str(workspace_id),
         "operation_id": str(operation_id),
@@ -166,6 +187,7 @@ async def create_execution_attempt(
         "idempotency_key": operation.idempotency_key,
         "mode": body.mode,
         "adapter_enabled": adapter_enabled,
+        "write_capability_hash": write_capability.policy_hash,
     }
     attempt_key = stable_attempt_key(**attempt_key_arguments)
     existing = await session.scalar(select(WorkspaceSyncExecutionAttempt).where(
@@ -175,7 +197,6 @@ async def create_execution_attempt(
     if (
         existing is not None
         and body.mode == "execute"
-        and target.provider == "shopify"
         and existing.status in {"blocked", "failed"}
         and (existing.result_json or {}).get("provider_write_performed") is False
         and existing.authorization_id != authorization.id
@@ -201,23 +222,17 @@ async def create_execution_attempt(
             mode=body.mode, provider=target.provider, operation_id=str(operation.id),
             idempotency_key=operation.idempotency_key, payload_hash=operation.payload_hash,
         )
-    elif target.provider != "shopify" or operation.entity_type != "product":
+    elif not write_capability.admitted:
         result = {
             "operation_id": str(operation.id), "provider": target.provider,
+            "entity_type": operation.entity_type,
             "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
-            "status": "blocked", "reason_code": "PROVIDER_WRITE_ADAPTER_UNAVAILABLE",
+            "status": "blocked", "reason_code": write_capability.block_reason,
+            "write_capability_hash": write_capability.policy_hash,
+            "write_capability_admitted": False,
             "execution_enabled": False, "provider_call_performed": False,
             "provider_write_performed": False, "writes_performed": 0,
-            "message": "Live execution is currently supported only by the guarded Shopify product adapter.",
-        }
-    elif not settings.shopify_write_enabled:
-        result = {
-            "operation_id": str(operation.id), "provider": "shopify",
-            "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
-            "status": "blocked", "reason_code": "SHOPIFY_WRITE_DISABLED",
-            "execution_enabled": False, "provider_call_performed": False,
-            "provider_write_performed": False, "writes_performed": 0,
-            "message": "Shopify execution is disabled by the operator kill switch SHOPIFY_WRITE_ENABLED.",
+            "message": "No qualified destination writer is admitted for this provider/entity. No provider request was sent.",
         }
     else:
         payload_preview = candidate.get("payload_preview") or {}
@@ -225,25 +240,49 @@ async def create_execution_attempt(
         if (payload_preview.get("status") != "ready_for_review"
             or payload_preview.get("payload_format") != "synccore_staging_contract_not_provider_api_request"
             or not isinstance(staging_payload, dict) or not staging_payload):
-            raise HTTPException(status_code=409, detail="The approved Shopify staging payload is missing or is not ready.")
+            raise HTTPException(status_code=409, detail="The approved destination staging payload is missing or is not ready.")
+        try:
+            staging_payload_hash = canonical_payload_hash(staging_payload)
+        except DestinationWriteContractError:
+            raise HTTPException(status_code=409, detail="The approved destination payload is not a valid canonical JSON object.") from None
+        if staging_payload_hash != operation.payload_hash:
+            raise HTTPException(status_code=409, detail="The destination payload hash does not match the approved operation fingerprint.")
         try:
             credentials = await resolve_connection_credentials(
                 workspace_id=workspace_id, connection_id=target.id, identity=identity,
                 session=session, secret_store=get_secret_store(),
             )
-            connector = build_workspace_connector(target, credentials, settings=settings)
-            adapter = ShopifyProductWriteAdapter(connector, settings)
+            connector = build_workspace_connector(target, credentials)
+            if not isinstance(connector, DestinationWriteConnector):
+                raise WorkspaceConnectorError(
+                    "The selected destination connector does not implement the shared destination-write contract."
+                )
+            if (
+                connector.provider != target.provider
+                or connector.context.connection_id != target.id
+                or connector.context.workspace_id != workspace_id
+            ):
+                raise WorkspaceConnectorError(
+                    "The destination writer is not bound to the selected workspace target connection."
+                )
+            adapter = connector
         except HTTPException:
             raise
         except (WorkspaceConnectorError, SecretStoreError, OSError):
-            raise HTTPException(status_code=409, detail="The Shopify workspace credentials or connector configuration are unavailable.") from None
+            raise HTTPException(status_code=409, detail="The workspace destination credentials or connector configuration are unavailable.") from None
         result = {
-            "operation_id": str(operation.id), "provider": "shopify",
+            "operation_id": str(operation.id), "provider": target.provider,
+            "entity_type": operation.entity_type,
             "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
             "status": "in_progress", "reason_code": None,
             "execution_enabled": True, "provider_call_performed": False,
             "provider_write_performed": False, "writes_performed": 0,
-            "message": "The approved Shopify execution attempt was reserved. Provider preflight and mutation are starting.",
+            "target_schema_hash": operation_schema_hash,
+            "adapter_contract_hash": _destination_adapter_contract_hash(target.provider, operation.entity_type),
+            "write_capability_hash": write_capability.policy_hash,
+            "write_capability_admitted": write_capability.admitted,
+            "mapping_profile_hash": operation.mapping_profile_hash,
+            "message": "The approved destination execution attempt was reserved. Provider preflight and mutation are starting.",
         }
 
     attempt = WorkspaceSyncExecutionAttempt(
@@ -284,67 +323,85 @@ async def create_execution_attempt(
     # for this workspace/connection/product and keep it until result commit.
     if adapter is not None:
         try:
-            await acquire_shopify_target_lock(
+            await acquire_target_execution_lock(
                 session,
                 workspace_id=workspace_id,
                 target_connection_id=target.id,
                 target_record_id=operation.target_record_id,
             )
-            adapter_result = await adapter.update_product(
-                product_id=operation.target_record_id,
-                staging_payload=staging_payload,
-                expected_updated_at=operation.target_provider_version,
+            write_request = DestinationWriteRequest(
+                operation_id=str(operation.id),
+                workspace_id=workspace_id,
+                connection_id=target.id,
+                provider=target.provider,
+                entity_type=operation.entity_type,
+                external_record_id=operation.target_record_id,
+                idempotency_key=operation.idempotency_key,
+                payload=staging_payload,
+                payload_hash=staging_payload_hash,
+                expected_provider_version=operation.target_provider_version,
+                target_schema_hash=operation_schema_hash,
+                mapping_profile_hash=operation.mapping_profile_hash,
             )
+            receipt = await adapter.apply_destination_write(write_request, adapter.context)
+            readback = None
+            if receipt.outcome == "accepted":
+                try:
+                    readback = await adapter.read_back_destination_record(write_request, adapter.context)
+                except Exception:
+                    # A successful mutation acknowledgement without a fresh read-back
+                    # is never promoted to success; preserve the durable attempt.
+                    readback = None
+            reconciliation = reconcile_destination_write(write_request, receipt, readback)
+            verified = reconciliation.status == "verified"
             result = {
-                **adapter_result,
                 "operation_id": str(operation.id),
+                "provider": target.provider,
+                "entity_type": operation.entity_type,
                 "idempotency_key": operation.idempotency_key,
                 "payload_hash": operation.payload_hash,
+                "target_schema_hash": write_request.target_schema_hash,
+                "adapter_contract_hash": _destination_adapter_contract_hash(target.provider, operation.entity_type),
+                "write_capability_hash": write_capability.policy_hash,
+                "write_capability_admitted": write_capability.admitted,
+                "mapping_profile_hash": write_request.mapping_profile_hash,
+                "status": "succeeded" if verified else "reconciliation_required",
+                "reason_code": reconciliation.reason_code,
                 "execution_enabled": True,
                 "provider_call_performed": True,
-                "writes_performed": 1 if adapter_result.get("provider_write_performed") is True else 0,
+                "provider_write_performed": (
+                    True if receipt.outcome == "accepted"
+                    else (None if receipt.outcome == "unknown" else False)
+                ),
+                "writes_performed": 1 if receipt.outcome == "accepted" else 0,
+                "provider_outcome": receipt.outcome,
+                "provider_version": readback.provider_version if readback else receipt.resulting_provider_version,
+                "updated_fields": sorted(staging_payload),
+                "mismatched_fields": list(reconciliation.mismatched_fields),
+                "reconciliation_status": reconciliation.status,
+                "message": (
+                    "Destination update was verified through the shared write contract."
+                    if verified else
+                    "Destination write outcome is not verified. Reconcile the target before any retry."
+                ),
             }
-            result.setdefault(
-                "message",
-                "Shopify product update and post-write reconciliation completed."
-                if result.get("status") == "succeeded"
-                else "Shopify write outcome requires reconciliation before another attempt.",
-            )
         except TargetExecutionLockError:
             result = {
-                "operation_id": str(operation.id), "provider": "shopify",
+                "operation_id": str(operation.id), "provider": target.provider,
                 "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
-                "status": "blocked", "reason_code": "SHOPIFY_TARGET_LOCK_UNAVAILABLE",
+                "status": "blocked", "reason_code": "TARGET_EXECUTION_LOCK_UNAVAILABLE",
                 "execution_enabled": True, "provider_call_performed": False,
                 "provider_write_performed": False, "writes_performed": 0,
-                "message": "The target product execution lock could not be acquired. No Shopify mutation was sent.",
-            }
-        except ShopifyWriteBlocked as exc:
-            result = {
-                "operation_id": str(operation.id), "provider": "shopify",
-                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
-                "status": "blocked", "reason_code": "SHOPIFY_WRITE_PRECONDITION_FAILED",
-                "execution_enabled": True, "provider_call_performed": True,
-                "provider_write_performed": False, "writes_performed": 0,
-                "message": str(exc),
-            }
-        except ShopifyAPIError:
-            result = {
-                "operation_id": str(operation.id), "provider": "shopify",
-                "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
-                "status": "failed", "reason_code": "SHOPIFY_PREFLIGHT_FAILED",
-                "execution_enabled": True, "provider_call_performed": True,
-                "provider_write_performed": False, "writes_performed": 0,
-                "message": "Shopify preflight could not be completed; no product mutation was dispatched.",
+                "message": "The target record execution lock could not be acquired. No destination mutation was sent.",
             }
         except Exception:
             result = {
-                "operation_id": str(operation.id), "provider": "shopify",
+                "operation_id": str(operation.id), "provider": target.provider,
                 "idempotency_key": operation.idempotency_key, "payload_hash": operation.payload_hash,
                 "status": "reconciliation_required", "reason_code": "EXECUTION_OUTCOME_UNKNOWN",
                 "execution_enabled": True, "provider_call_performed": True,
                 "provider_write_performed": None, "writes_performed": 0,
-                "message": "The execution path ended unexpectedly. Verify the Shopify product before attempting any retry.",
+                "message": "The execution path ended unexpectedly. Reconcile the destination record before any retry.",
             }
 
         attempt.status = result["status"]
@@ -395,4 +452,4 @@ async def list_execution_attempts(
         WorkspaceSyncExecutionAttempt.run_id == run_id,
     ).order_by(WorkspaceSyncExecutionAttempt.created_at.desc()))).all()
     return {"items": [_attempt_view(row) for row in rows], "count": len(rows),
-            "provider_writes_enabled": get_settings().shopify_write_enabled, "supported_write_provider": "shopify"}
+            "provider_writes_enabled": False, "supported_write_providers": []}

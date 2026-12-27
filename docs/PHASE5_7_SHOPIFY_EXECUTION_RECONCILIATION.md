@@ -1,21 +1,22 @@
 # Phase 5.7 — Shopify Execution Reconciliation
 
 ## Objective
-Add deterministic post-write verification to the guarded Shopify product adapter. A mutation response alone is not proof that the approved destination state was persisted.
+Add a deterministic post-write verification step to the guarded Shopify product adapter. A mutation response alone is not treated as proof that the approved destination state was persisted.
 
 ## Implemented
-- After a mutation returns the expected Shopify Product GID, SyncCore performs a fresh product read.
-- Only the exact product-level fields in the approved staging payload are compared.
-- Matching read-back returns `status=succeeded` and `reconciliation_status=verified`.
-- Mismatches return `status=reconciliation_required`, reason `POST_WRITE_VALUE_MISMATCH`, and the mismatched field names.
-- Failed read-back returns `status=reconciliation_required` with reason `POST_WRITE_READBACK_FAILED`.
-- Results record whether a provider write occurred.
+- After an adapter mutation returns the expected Shopify Product GID, SyncCore performs a fresh product read.
+- Only the exact product-level fields included in the approved staging payload are compared.
+- A matching read-back returns `status=succeeded` and `reconciliation_status=verified`.
+- A mismatch returns `status=reconciliation_required` with the exact mismatched field names and reason code `POST_WRITE_VALUE_MISMATCH`.
+- A failed read-back returns `status=reconciliation_required` with reason code `POST_WRITE_READBACK_FAILED`.
+- The result records whether a provider write was performed; no raw provider response or credential is persisted by this helper.
+- Tests cover successful read-back and mismatch handling.
 
 ## Safety boundaries
 - `SHOPIFY_WRITE_ENABLED` remains false by default.
 - The adapter remains separate from the Phase 5.5 execution-attempt API. The API still blocks live execution; this phase does not activate it.
 - No Shopify store was written to during development or testing.
-- Read-after-write is not atomic compare-and-swap. A concurrent edit may occur between preflight and mutation; read-back detects mismatches but cannot eliminate that race.
+- This read-after-write check is not an atomic compare-and-swap. A concurrent edit may occur after the preflight read and before the mutation; the adapter's read-back detects resulting mismatches but cannot eliminate that race.
 - Only title, vendor and descriptionHtml are supported. Variants, SKU, price and inventory remain excluded.
 
 ## Verification

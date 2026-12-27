@@ -1,5 +1,4 @@
-[Reading 44 lines from start (total: 44 lines, 0 remaining)]
-
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -9,6 +8,12 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from app.models import Base
 
 config = context.config
+# Prefer the deployment's DATABASE_URL over the development-only URL in alembic.ini.
+# Escape percent signs because ConfigParser treats them as interpolation markers.
+database_url = os.getenv("DATABASE_URL")
+if database_url:
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

@@ -1,5 +1,3 @@
-[Reading 24 lines from start (total: 24 lines, 0 remaining)]
-
 """Bootstrap the current SyncCore schema without dropping existing data.
 
 Revision ID: 20261216_0001
@@ -24,5 +22,3 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Intentionally non-destructive. Data removal requires a reviewed migration.
     pass
-
-[executed on device: DESKTOP-4C8LBMF (268e89c4-fa17-4b03-959e-10daa79d4576)]

@@ -1,5 +1,3 @@
-[Reading 15 lines from start (total: 15 lines, 0 remaining)]
-
 import urllib.request,json,time
 base="http://127.0.0.1:8001"
 event_id="3d8a665c-59ca-4b73-8d28-67446626ea61"

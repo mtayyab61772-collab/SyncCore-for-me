@@ -4,7 +4,7 @@ Phase 5.1 is a read-only orchestration slice. It plans and audits deterministic
 product matching; it does not execute destination writes or enable auto-sync.
 """
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,8 +13,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.connectors.sap_s4hana import SAPAPIError
-from app.connectors.shopify import ShopifyAPIError
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.database import get_db_session
 from app.models import (
@@ -26,7 +24,10 @@ from app.models import (
 )
 from app.services.credential_resolver import resolve_connection_credentials
 from app.services.secret_store import SecretStoreError, get_secret_store
+from app.semantic_mapping.entity_catalog import DEFAULT_ENTITY_REGISTRY
 from app.services.sync_planner import build_product_sync_plan, build_workspace_mapping_rules
+from app.services.universal_sync_planner import build_universal_sync_plan
+from app.services.provider_entity_capabilities import UNIVERSAL_SYNC_READ_MAP
 from app.services.workspace_connectors import (
     WorkspaceConnectorError,
     build_workspace_connector,
@@ -43,7 +44,7 @@ class SyncPlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_connection_id: UUID
     target_connection_id: UUID
-    entity_type: Literal["product"] = "product"
+    entity_type: str = Field(default="product", min_length=1, max_length=40)
     limit: int = Field(default=50, ge=1, le=50)
 
 
@@ -117,10 +118,8 @@ def _records_from_response(response: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _sample_is_complete(provider: str, data_response: dict[str, Any]) -> bool:
     data = data_response.get("data") or {}
-    if provider == "shopify":
-        return not bool(data.get("has_next_page"))
-    if provider == "sap_s4hana":
-        return not bool((data.get("pagination") or {}).get("next_page_available"))
+    if "has_more" in data:
+        return not bool(data.get("has_more"))
     return False
 
 
@@ -128,13 +127,24 @@ async def _load_mapping_rules(
     workspace_id: UUID,
     provider: str,
     session: AsyncSession,
+    entity_type: str = "product",
 ):
     rows = (await session.scalars(select(SemanticMappingRuleRecord).where(
         SemanticMappingRuleRecord.workspace_id == workspace_id,
         SemanticMappingRuleRecord.provider == provider,
-        SemanticMappingRuleRecord.entity_type == "product",
-    ).order_by(SemanticMappingRuleRecord.created_at.asc()))).all()
-    return build_workspace_mapping_rules(provider, rows)
+        SemanticMappingRuleRecord.entity_type == entity_type,
+    ).order_by(
+        SemanticMappingRuleRecord.source_path.asc(),
+        SemanticMappingRuleRecord.version.desc(),
+        SemanticMappingRuleRecord.created_at.desc(),
+    ))).all()
+    latest_by_source = {}
+    for row in rows:
+        latest_by_source.setdefault(row.source_path, row)
+    latest_rules = list(latest_by_source.values())
+    if entity_type == "product":
+        return build_workspace_mapping_rules(provider, latest_rules)
+    return latest_rules
 
 
 async def _fail_run(
@@ -192,19 +202,33 @@ async def create_sync_plan(
     if source_connection is None or target_connection is None:
         raise HTTPException(status_code=404, detail="One or both workspace connections were not found.")
 
-    supported = {"shopify", "sap_s4hana"}
+    entity_type = body.entity_type.strip().lower()
+    try:
+        DEFAULT_ENTITY_REGISTRY.get(entity_type)
+    except KeyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+    source_read_type = UNIVERSAL_SYNC_READ_MAP.get(source_connection.provider, {}).get(entity_type)
+    target_read_type = UNIVERSAL_SYNC_READ_MAP.get(target_connection.provider, {}).get(entity_type)
+    if source_read_type is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Source provider '{source_connection.provider}' does not expose canonical entity '{entity_type}' for planning.",
+        )
+    if target_read_type is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Target provider '{target_connection.provider}' does not expose canonical entity '{entity_type}' for planning.",
+        )
+
     for label, connection in (("Source", source_connection), ("Target", target_connection)):
-        if connection.provider not in supported:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{label} connector is not enabled for workspace-aware planning yet.",
-            )
         if connection.status != "connected":
             raise HTTPException(
                 status_code=409,
                 detail=f"{label} connection must be verified before planning.",
             )
 
+    legacy_product_plan = False
     started = datetime.now(timezone.utc)
     run = WorkspaceSyncRun(
         workspace_id=workspace_id,
@@ -212,10 +236,14 @@ async def create_sync_plan(
         target_connection_id=target_connection.id,
         source_provider=source_connection.provider,
         target_provider=target_connection.provider,
-        entity_type=body.entity_type,
+        entity_type=entity_type,
         mode="preview_only",
         status="planning",
-        policy_version="product-sync-plan-v1",
+        policy_version=(
+            "product-sync-plan-v1"
+            if legacy_product_plan
+            else "universal-exact-candidate-review-v1"
+        ),
         correlation_id=uuid4().hex,
         requested_by=identity.subject,
         started_at=started,
@@ -251,31 +279,48 @@ async def create_sync_plan(
         source_response = await fetch_workspace_data(
             source_connection.provider,
             source_connector,
-            body.entity_type,
+            source_read_type,
             limit=body.limit,
         )
         target_response = await fetch_workspace_data(
             target_connection.provider,
             target_connector,
-            body.entity_type,
+            target_read_type,
             limit=body.limit,
         )
         source_records = _records_from_response(source_response)
         target_records = _records_from_response(target_response)
 
-        source_rules = await _load_mapping_rules(workspace_id, source_connection.provider, session)
-        target_rules = await _load_mapping_rules(workspace_id, target_connection.provider, session)
-
-        plan = build_product_sync_plan(
-            source_provider=source_connection.provider,
-            target_provider=target_connection.provider,
-            source_records=source_records,
-            target_records=target_records,
-            source_rules=source_rules,
-            target_rules=target_rules,
-            source_sample_complete=_sample_is_complete(source_connection.provider, source_response),
-            target_sample_complete=_sample_is_complete(target_connection.provider, target_response),
+        source_rules = await _load_mapping_rules(
+            workspace_id, source_connection.provider, session, entity_type
         )
+        target_rules = await _load_mapping_rules(
+            workspace_id, target_connection.provider, session, entity_type
+        )
+
+        if legacy_product_plan:
+            plan = build_product_sync_plan(
+                source_provider=source_connection.provider,
+                target_provider=target_connection.provider,
+                source_records=source_records,
+                target_records=target_records,
+                source_rules=source_rules,
+                target_rules=target_rules,
+                source_sample_complete=_sample_is_complete(source_connection.provider, source_response),
+                target_sample_complete=_sample_is_complete(target_connection.provider, target_response),
+            )
+        else:
+            plan = build_universal_sync_plan(
+                entity_type=entity_type,
+                source_provider=source_connection.provider,
+                target_provider=target_connection.provider,
+                source_records=source_records,
+                target_records=target_records,
+                source_rules=source_rules,
+                target_rules=target_rules,
+                source_sample_complete=_sample_is_complete(source_connection.provider, source_response),
+                target_sample_complete=_sample_is_complete(target_connection.provider, target_response),
+            )
 
         summary = dict(plan["summary"])
         now = datetime.now(timezone.utc)
@@ -284,7 +329,7 @@ async def create_sync_plan(
         run.target_records = summary["target_records"]
         run.source_ready_records = summary["source_ready_records"]
         run.target_ready_records = summary["target_ready_records"]
-        run.exact_sku_matches = summary["exact_sku_matches"]
+        run.exact_sku_matches = summary.get("exact_sku_matches", 0)
         run.records_needing_review = summary["records_needing_review"]
         run.finished_at = now
         run.summary_json = {
@@ -299,17 +344,30 @@ async def create_sync_plan(
         }
 
         for item in plan["items"]:
-            matched = item["identity_status"] == "matched_exact_sku"
+            exact_sku_match = item["identity_status"] == "matched_exact_sku"
+            identity_candidate = bool(item["target_record_id"])
+            if legacy_product_plan:
+                event_code = "EXACT_SKU_MATCH_CANDIDATE" if exact_sku_match else "RECORD_REQUIRES_REVIEW"
+                message = (
+                    "Exact canonical SKU match found; human approval is still required before any future write."
+                    if exact_sku_match else
+                    "No safe automatic synchronization match was established for this source record."
+                )
+                severity = "info" if exact_sku_match and not item["requires_human_review"] else "warning"
+            else:
+                event_code = "IDENTITY_CANDIDATE_REQUIRES_REVIEW" if identity_candidate else "RECORD_REQUIRES_REVIEW"
+                message = (
+                    "An exact canonical identity candidate was found. Human review is mandatory; this is not write authorization."
+                    if identity_candidate else
+                    "No exact shared canonical identity candidate was established for this source record."
+                )
+                severity = "warning"
             session.add(WorkspaceSyncEvent(
                 workspace_id=workspace_id,
                 run_id=run.id,
-                severity="info" if matched and not item["requires_human_review"] else "warning",
-                event_code="EXACT_SKU_MATCH_CANDIDATE" if matched else "RECORD_REQUIRES_REVIEW",
-                message=(
-                    "Exact canonical SKU match found; human approval is still required before any future write."
-                    if matched else
-                    "No safe automatic synchronization match was established for this source record."
-                ),
+                severity=severity,
+                event_code=event_code,
+                message=message,
                 source_record_id=item["source_record_id"],
                 target_record_id=item["target_record_id"],
                 details_json={
@@ -331,7 +389,8 @@ async def create_sync_plan(
                 "identity_policy": plan["identity_policy"],
                 "source_records": summary["source_records"],
                 "target_records": summary["target_records"],
-                "exact_sku_matches": summary["exact_sku_matches"],
+                "exact_sku_matches": summary.get("exact_sku_matches", 0),
+                "identity_candidates_matched": summary.get("identity_candidates_matched", 0),
                 "records_needing_review": summary["records_needing_review"],
             },
         ))
@@ -348,7 +407,7 @@ async def create_sync_plan(
             http_status=exc.status_code,
         )
         raise
-    except (WorkspaceConnectorError, ShopifyAPIError, SAPAPIError, SecretStoreError) as exc:
+    except (WorkspaceConnectorError, SecretStoreError) as exc:
         await _fail_run(
             run, session, status="failed", code="PROVIDER_READ_OR_MAPPING_FAILED",
             message=f"The provider read or mapping step failed ({type(exc).__name__}).",

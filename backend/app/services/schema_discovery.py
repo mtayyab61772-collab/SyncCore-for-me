@@ -28,7 +28,11 @@ def _json_type(value: Any) -> str:
     return type(value).__name__
 
 
-def discover_schema(records: list[dict[str, Any]]) -> dict[str, Any]:
+def discover_schema(
+    records: list[dict[str, Any]],
+    *,
+    entity_type: str = "product",
+) -> dict[str, Any]:
     """Infer a structural schema from bounded records without retaining values."""
     stats: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"types": set(), "present": 0, "nulls": 0}
@@ -73,7 +77,7 @@ def discover_schema(records: list[dict[str, Any]]) -> dict[str, Any]:
     canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     schema_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return {
-        "entity_type": "product",
+        "entity_type": entity_type,
         "schema_format": "synccore-observed-json-shape-v1",
         "field_count": len(fields),
         "fields": fields,
