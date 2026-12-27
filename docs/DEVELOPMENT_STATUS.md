@@ -1,6 +1,6 @@
 # NEXAFAB SyncCore — Development Status
 
-Last updated: 24 December 2026
+Last updated: 27 December 2026
 
 ## Product direction
 
@@ -756,3 +756,18 @@ SyncCore is a platform-neutral business middleware product intended to connect h
 - Test environment initially lacked pytest-asyncio, asyncpg, aio-pika and aiosqlite despite these being declared project requirements; the missing packages were installed in the active Python environment to run the focused tests. No application dependency manifest was changed.
 - No database migration, live provider API call, credential change, Docker deployment, Git commit or push was performed.
 - Details: `PHASE5_37_GENERIC_REST_OAUTH2_CLIENT_CREDENTIALS.md`.
+
+## Phase 5.38 — Provider-neutral destination-writer resolution (implementation increment 1)
+
+- Added a dedicated workspace destination-writer factory. It requires a trusted connector manifest to declare read, write, idempotent-write, source-version and optimistic-concurrency capabilities, and to explicitly support the requested entity.
+- The factory rejects read-only providers before adapter construction, verifies the shared destination-write protocol, and binds the adapter to the exact workspace, connection, provider and external account.
+- Updated controlled execution to use the dedicated destination-writer factory. A generic read adapter can no longer be treated as a destination writer.
+- Added Shopify Product staging-contract fields and deterministic default Shopify mappings for product title and first-variant SKU. Product/variant IDs are not silently substituted for SKU.
+- Added Shopify updatedAt snapshot capture and revalidation to payload preview and safety-check flows; Shopify pagination-completeness metadata is recognized.
+- Restored missing Shopify/SAP settings fields with safe defaults; Shopify write enablement remains false by default.
+- Removed accidental file-reading header text from 21 tracked source, test and script files. Replaced obsolete tests for removed legacy webhook/SAP preview paths with tests for the active event pipeline and semantic mapping API.
+- Focused execution, connector SDK, writer-resolution, mapping and authorization tests passed.
+- Full backend regression: **292 passed, 1 skipped**. Python compileall and git diff --check passed.
+- No provider writer is registered or admitted yet. Shopify remains blocked by its unverified atomic concurrency precondition; SAP remains unqualified for live workspace execution. No provider mutation was performed.
+- This is the first implementation increment, not completion of the whole write-integration milestone. Next: register and qualify a concrete provider writer against the shared execution route, including real provider schema, tenant binding, conditional concurrency, idempotency and read-back reconciliation.
+- No database migration, live provider API call, Docker deployment, Git commit or push was performed.

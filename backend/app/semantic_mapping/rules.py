@@ -85,6 +85,21 @@ DEFAULT_PRODUCT_RULES: tuple[MappingRule, ...] = (
         description="Requires currency, price level and effective-date context.",
     ),
 
+    # Shopify Admin product DTOs. Identity uses the first variant's exact SKU;
+    # product/variant IDs are never substituted for business identifiers.
+    MappingRule(
+        rule_id="shopify-product-name-v1", provider="shopify",
+        source_path="title", concept_id="product.name",
+        transforms=("trim", "normalize_whitespace"), approved=True,
+        description="Shopify product title mapped to canonical product name.",
+    ),
+    MappingRule(
+        rule_id="shopify-first-variant-sku-v1", provider="shopify",
+        source_path="variants.0.sku", concept_id="product.sku",
+        transforms=("trim",), approved=True,
+        description="First Shopify variant SKU used as an exact identity candidate.",
+    ),
+
     # WooCommerce REST product DTOs. Price values stay unmapped by default:
     # Woo price fields need currency/tax/price-list context before canonical use.
     MappingRule(

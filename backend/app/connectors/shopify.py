@@ -1,5 +1,3 @@
-[Reading 435 lines from start (total: 435 lines, 0 remaining)]
-
 import asyncio
 import re
 import time

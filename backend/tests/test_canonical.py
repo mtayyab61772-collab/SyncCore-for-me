@@ -1,5 +1,3 @@
-[Reading 80 lines from start (total: 80 lines, 0 remaining)]
-
 from app.services.canonical import build_shopify_product_preview, normalize_shopify_product
 
 

@@ -1,5 +1,3 @@
-[Reading 22 lines from start (total: 22 lines, 0 remaining)]
-
 """Opt-in live test. Run only after the app is installed and scopes are approved."""
 import os
 

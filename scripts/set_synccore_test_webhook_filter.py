@@ -1,5 +1,3 @@
-[Reading 133 lines from start (total: 133 lines, 0 remaining)]
-
 """Temporarily filter SyncCore's product webhooks to one test product.
 
 Default mode is read-only. Use --apply --product-id <numeric Shopify ID>

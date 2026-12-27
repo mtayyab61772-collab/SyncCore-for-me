@@ -1,5 +1,3 @@
-[Reading 64 lines from start (total: 64 lines, 0 remaining)]
-
 # Imports the original Shopify app credentials into the local, non-OneDrive environment.
 # The development_store_url field in the source note is not used as a shop domain.
 $ErrorActionPreference = "Stop"

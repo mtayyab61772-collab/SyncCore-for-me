@@ -26,6 +26,20 @@ class Settings(BaseSettings):
     secret_store_directory: str = str(Path.home() / ".nexafab-synccore" / "secrets")
     secret_encryption_key: str | None = None
 
+    # Shopify's shared connector credentials and write kill switch.
+    shopify_shop_domain: str | None = None
+    shopify_api_version: str = "2026-10"
+    shopify_client_id: str | None = None
+    shopify_client_secret: str | None = None
+    shopify_write_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("SHOPIFY_WRITE_ENABLED", "shopify_write_enabled"),
+    )
+
+    # SAP public Business Accelerator Hub sandbox is read-only by design.
+    sap_sandbox_base_url: str = "https://sandbox.api.sap.com/s4hanacloud"
+    sap_api_key: str | None = None
+
     zoho_accounts_base_url: str = "https://accounts.zoho.eu"
     zoho_api_base_url: str = "https://www.zohoapis.eu/inventory/v1"
     zoho_client_id: str | None = None
@@ -51,6 +65,14 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    @property
+    def shopify_is_configured(self) -> bool:
+        return all([self.shopify_shop_domain, self.shopify_client_id, self.shopify_client_secret])
+
+    @property
+    def sap_is_configured(self) -> bool:
+        return bool(self.sap_api_key)
 
     @property
     def zoho_is_configured(self) -> bool:

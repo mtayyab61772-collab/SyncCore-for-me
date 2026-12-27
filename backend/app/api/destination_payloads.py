@@ -152,6 +152,8 @@ def _sample_complete(provider: str, response: dict[str, Any]) -> bool:
     data = response.get("data") or {}
     if "has_more" in data:
         return not bool(data.get("has_more"))
+    if "has_next_page" in data:
+        return not bool(data.get("has_next_page"))
     return False
 
 
@@ -395,7 +397,10 @@ async def create_destination_payload_previews(
         if target_record is not None and target_connection.provider == "woocommerce":
             raw_version = target_record.get("date_modified_gmt") or target_record.get("date_modified")
             target_provider_version = raw_version.strip() if isinstance(raw_version, str) else None
-        requires_provider_version = target_connection.provider == "woocommerce"
+        elif target_record is not None and target_connection.provider == "shopify":
+            raw_version = target_record.get("updated_at") or target_record.get("updatedAt")
+            target_provider_version = raw_version.strip() if isinstance(raw_version, str) else None
+        requires_provider_version = target_connection.provider in {"woocommerce", "shopify"}
         eligible = (
             plan_item["identity_status"] == "matched_exact_sku"
             and source_result.status == "ready"

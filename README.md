@@ -43,7 +43,7 @@ The central engine should remain provider-independent. Adapter code handles vend
 | Workspace-specific encrypted connector credential references | Implemented; production KMS/secret manager integration remains a deployment requirement |
 | Schema discovery and deterministic mapping approvals | Implemented foundation; Generic REST workspace discovery persists sanitized connection-linked schema snapshots |
 | Workspace sync planning, payload preview, idempotency and conflict checks | Implemented foundation |
-| Execution approvals, attempt records and provider-neutral write contract | Implemented; provider/entity write admission remains fail-closed |
+| Execution approvals, attempt records and provider-neutral write contract | Implemented foundation; strict workspace/entity-bound writer resolution added; no provider/entity write is admitted |
 | Universal Connector SDK and event envelope | Shared workspace-aware contracts, trusted plugin registry, normalized event envelope and RabbitMQ routing |
 | Generic REST connector | Workspace-scoped, read-only adapter; requires exact operator-approved HTTPS hostnames |
 | WooCommerce, ERPNext, HubSpot, Salesforce | Workspace-scoped read-only adapters |

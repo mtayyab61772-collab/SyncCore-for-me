@@ -1,5 +1,3 @@
-[Reading 118 lines from start (total: 118 lines, 0 remaining)]
-
 import pytest
 
 from app.config import Settings

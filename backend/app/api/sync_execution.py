@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthenticatedIdentity, get_current_identity
 from app.core.destination_write_contracts import (
-    DestinationWriteConnector,
     DestinationWriteContractError,
     DestinationWriteRequest,
     canonical_payload_hash,
@@ -30,7 +29,10 @@ from app.services.execution_engine import build_attempt_result, stable_attempt_k
 from app.services.provider_entity_capabilities import destination_write_capability
 from app.services.secret_store import SecretStoreError, get_secret_store
 from app.services.target_execution_lock import TargetExecutionLockError, acquire_target_execution_lock
-from app.services.workspace_connectors import WorkspaceConnectorError, build_workspace_connector
+from app.services.workspace_connectors import (
+    WorkspaceConnectorError,
+    build_workspace_destination_connector,
+)
 
 router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}/sync", tags=["controlled-sync-execution"])
 
@@ -252,19 +254,9 @@ async def create_execution_attempt(
                 workspace_id=workspace_id, connection_id=target.id, identity=identity,
                 session=session, secret_store=get_secret_store(),
             )
-            connector = build_workspace_connector(target, credentials)
-            if not isinstance(connector, DestinationWriteConnector):
-                raise WorkspaceConnectorError(
-                    "The selected destination connector does not implement the shared destination-write contract."
-                )
-            if (
-                connector.provider != target.provider
-                or connector.context.connection_id != target.id
-                or connector.context.workspace_id != workspace_id
-            ):
-                raise WorkspaceConnectorError(
-                    "The destination writer is not bound to the selected workspace target connection."
-                )
+            connector = build_workspace_destination_connector(
+                target, credentials, entity_type=operation.entity_type
+            )
             adapter = connector
         except HTTPException:
             raise

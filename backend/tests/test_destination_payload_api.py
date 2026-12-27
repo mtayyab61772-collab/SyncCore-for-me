@@ -208,7 +208,7 @@ async def test_destination_profile_approval_and_payload_preview_are_workspace_sc
             )
             assert preview_response.status_code == 201, preview_response.text
             payload = preview_response.json()
-            assert payload["preview"]["status"] == "ready_for_review"
+            assert payload["preview"]["status"] == "ready_for_review", payload["result"]["review_items"]
             assert payload["preview"]["candidate_count"] == 1
             assert payload["preview"]["ready_count"] == 1
             assert payload["result"]["writes_performed"] == 0

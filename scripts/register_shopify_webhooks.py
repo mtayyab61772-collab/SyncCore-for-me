@@ -1,5 +1,3 @@
-[Reading 169 lines from start (total: 169 lines, 0 remaining)]
-
 """Safely register SyncCore's Shopify product webhooks.
 
 Default mode is read-only. Pass --apply only after the product access scope

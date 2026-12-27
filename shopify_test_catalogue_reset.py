@@ -1,5 +1,3 @@
-[Reading 95 lines from start (total: 95 lines, 0 remaining)]
-
 import asyncio, json
 from app.config import get_settings
 from app.connectors.shopify import ShopifyConnector

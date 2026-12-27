@@ -99,6 +99,8 @@ def _sample_complete(provider: str, response: dict[str, Any]) -> bool:
     data = response.get("data") or {}
     if "has_more" in data:
         return not bool(data.get("has_more"))
+    if "has_next_page" in data:
+        return not bool(data.get("has_next_page"))
     return False
 
 
@@ -312,9 +314,12 @@ async def create_sync_safety_check(
             if source_entry and source_entry[1].canonical is not None else stable_hash({"missing": "source"})
         )
         current_target_version = None
-        requires_provider_version = target_connection.provider == "woocommerce"
+        requires_provider_version = target_connection.provider in {"woocommerce", "shopify"}
         if target_entry is not None and target_connection.provider == "woocommerce":
             raw_version = target_entry[0].get("date_modified_gmt") or target_entry[0].get("date_modified")
+            current_target_version = raw_version.strip() if isinstance(raw_version, str) else None
+        elif target_entry is not None and target_connection.provider == "shopify":
+            raw_version = target_entry[0].get("updated_at") or target_entry[0].get("updatedAt")
             current_target_version = raw_version.strip() if isinstance(raw_version, str) else None
         if requires_provider_version:
             saved_target_version = saved.get("target_provider_version")

@@ -28,6 +28,23 @@ CANONICAL_PATHS = {
 }
 
 DESTINATION_CONTRACTS: dict[str, dict[str, Any]] = {
+    "shopify": {
+        "contract_id": "synccore.shopify.product-staging.v1",
+        "version": "1.0.0",
+        "fields": {
+            "title": {"type": "string", "required": True},
+            "vendor": {"type": "string", "required": False},
+            "descriptionHtml": {"type": "string", "required": False},
+            "variants.0.sku": {"type": "string", "required": False},
+        },
+        "required_fields": ["title"],
+        "contract_notice": (
+            "Shopify product staging fields only. This is not an authenticated or "
+            "verified Shopify GraphQL request, and Shopify writes remain disabled "
+            "until provider schema, tenant and concurrency qualification pass."
+        ),
+        "execution_enabled": False,
+    },
     "woocommerce": {
         "contract_id": "synccore.woocommerce.product-staging.v1",
         "version": "1.0.0",

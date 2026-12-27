@@ -1,5 +1,3 @@
-[Reading 14 lines from start (total: 14 lines, 0 remaining)]
-
 import urllib.request,json
 base="http://127.0.0.1:8001"
 paths=["/api/v1/shopify/products?first=5","/api/v1/shopify/inventory?first=5","/api/v1/shopify/orders?first=5","/api/v1/shopify/products/mapping-preview?max_products=20"]

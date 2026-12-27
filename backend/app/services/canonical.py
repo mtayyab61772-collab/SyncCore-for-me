@@ -1,5 +1,3 @@
-[Reading 126 lines from start (total: 126 lines, 0 remaining)]
-
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any

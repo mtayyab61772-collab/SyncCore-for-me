@@ -1,5 +1,3 @@
-[Reading 78 lines from start (total: 78 lines, 0 remaining)]
-
 """Update the title of the one isolated, unpublished SyncCore test product."""
 from __future__ import annotations
 

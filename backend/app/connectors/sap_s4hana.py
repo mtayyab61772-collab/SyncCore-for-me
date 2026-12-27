@@ -1,5 +1,3 @@
-[Reading 180 lines from start (total: 180 lines, 0 remaining)]
-
 from typing import Any
 from urllib.parse import quote, urlparse
 

@@ -508,7 +508,7 @@ async def test_unqualified_destination_write_is_blocked_by_provider_neutral_gate
     engine, _, identity_state, client, workspace_id, run_id, operation_id = await _setup_app()
     client._transport.app.include_router(execution_api.router)
     monkeypatch.setattr(
-        execution_api, "build_workspace_connector",
+        execution_api, "build_workspace_destination_connector",
         lambda *args, **kwargs: pytest.fail("Unqualified capability must block before connector construction."),
     )
     base = f"/api/v1/workspaces/{workspace_id}/sync/runs/{run_id}"

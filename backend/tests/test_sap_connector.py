@@ -1,5 +1,3 @@
-[Reading 172 lines from start (total: 172 lines, 0 remaining)]
-
 import httpx
 import pytest
 

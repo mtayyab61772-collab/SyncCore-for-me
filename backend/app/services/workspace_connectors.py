@@ -14,6 +14,7 @@ from app.connectors.salesforce_workspace import SalesforceError, SalesforceWorks
 from app.connectors.erpnext_workspace import ERPNextError, ERPNextWorkspaceAdapter
 from app.connectors.woocommerce_workspace import WooCommerceError, WooCommerceWorkspaceAdapter
 from app.core.connector_contracts import ConnectionContext, ReadConnector
+from app.core.destination_write_contracts import DestinationWriteConnector
 from app.core.connector_sdk import (
     ConnectorManifest,
     ConnectorPluginRegistry,
@@ -199,6 +200,60 @@ def build_workspace_connector(
         raise WorkspaceConnectorError(str(exc)) from None
     if not isinstance(connector, ReadConnector):
         raise WorkspaceConnectorError("The connector registry returned an unsupported workspace adapter.")
+    return connector
+
+
+def build_workspace_destination_connector(
+    connection: IntegrationConnection,
+    credentials: Mapping[str, str],
+    *,
+    entity_type: str,
+    settings: Settings | None = None,
+) -> DestinationWriteConnector:
+    """Resolve only a trusted, explicitly write-capable workspace plugin.
+
+    Read adapters are never promoted to writers. The plugin manifest must
+    declare the complete safety contract, and the created adapter must bind
+    itself to the exact workspace connection selected by the execution route.
+    """
+    context = _connection_context(connection)
+    registry = get_workspace_connector_registry(settings)
+    try:
+        manifest = registry.get_manifest(connection.provider)
+    except ConnectorSDKError as exc:
+        raise WorkspaceConnectorError(str(exc)) from None
+
+    required_capabilities = {
+        "read", "write", "idempotent_write",
+        "source_version", "optimistic_concurrency",
+    }
+    missing = required_capabilities - set(manifest.capabilities)
+    if missing or entity_type.strip().lower() not in manifest.entities:
+        raise WorkspaceConnectorError(
+            "The selected provider/entity has no qualified destination writer registered."
+        )
+
+    try:
+        connector = registry.create(connection.provider, context, credentials)
+    except (ConnectorSDKError, ValueError) as exc:
+        raise WorkspaceConnectorError(str(exc)) from None
+
+    if not isinstance(connector, DestinationWriteConnector):
+        raise WorkspaceConnectorError(
+            "The selected provider plugin does not implement the destination-write contract."
+        )
+
+    connector_context = getattr(connector, "context", None)
+    if (
+        connector.provider != connection.provider
+        or connector_context is None
+        or connector_context.connection_id != connection.id
+        or connector_context.workspace_id != connection.workspace_id
+        or connector_context.provider != connection.provider
+    ):
+        raise WorkspaceConnectorError(
+            "The destination writer is not bound to the selected workspace target connection."
+        )
     return connector
 
 
